@@ -125,10 +125,10 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
         reg.copyWith(status: RegistrationStatus.withdrawn, decidedAt: now));
   }
 
+  /// The scanner is open from publishing until the event ends (closed for
+  /// cancelled events), so hosts can test passes and check guests in early.
   bool scannerOpen(CarpsEvent event) =>
-      !event.isCancelled &&
-      !now.isBefore(event.start.subtract(scanOpensBefore)) &&
-      now.isBefore(event.end);
+      !event.isCancelled && now.isBefore(event.end);
 
   /// Event-specific scan. Only a valid FIRST scan records attendance.
   ScanResult scan(String actorId, String eventId, String token) {

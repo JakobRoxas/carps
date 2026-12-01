@@ -152,9 +152,7 @@ class _ScannerViewState extends State<ScannerView> {
                                 'Scanner closed',
                                 event.isCancelled
                                     ? 'This event was cancelled.'
-                                    : (event.isEnded(svc.now)
-                                          ? 'The event has ended.'
-                                          : 'Opens 6 hours before start (${dateTime(event.start)}).'),
+                                    : 'The event has ended.',
                               )
                             : _result == null
                             ? ClipRRect(
@@ -373,7 +371,7 @@ class _ScannerViewState extends State<ScannerView> {
       ScanOutcome.outsideWindow => (
         CarpsIcons.clockFill,
         'Scanner closed',
-        'Check-in opens 6 hours before start.',
+        'Check-in is closed because the event has ended or was cancelled.',
       ),
     };
     return Semantics(
