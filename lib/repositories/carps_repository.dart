@@ -44,6 +44,13 @@ abstract class CarpsRepository extends ChangeNotifier {
     saveRegistration(registration);
   }
 
+  /// Name-free aggregate counts for an event (`eventStats/{eventId}`), or
+  /// null when none are known. Remote repositories only load other people's
+  /// registrations for the hosting team, so services use this for counts
+  /// shown to everyone else. The mock repository holds every registration
+  /// locally and returns null (callers fall back to [registrations]).
+  EventStats? eventStats(String eventId) => null;
+
   // Passes
   List<GuestPass> get passes;
   GuestPass? passByToken(String token);
@@ -80,4 +87,90 @@ abstract class CarpsRepository extends ChangeNotifier {
 
   /// Monotonic id helper so the mock and tests produce stable ids.
   String nextId(String prefix);
+}
+
+/// Aggregate, name-free registration counts for one event.
+///
+/// Stored at `eventStats/{eventId}` so guests can see "spots left" and
+/// interest-based social proof without reading other people's registrations.
+@immutable
+class EventStats {
+  const EventStats({
+    required this.eventId,
+    this.going = 0,
+    this.interestCounts = const {},
+    this.updatedAt,
+  });
+
+  /// Recounts from a complete set of registrations (hosting team only).
+  ///
+  /// [registrations] may include other events; only [eventId] is counted.
+  /// Each registrant's interests are counted once per active registration.
+  factory EventStats.fromRegistrations(
+    String eventId,
+    Iterable<Registration> registrations,
+    UserProfile? Function(String userId) userLookup,
+  ) {
+    var going = 0;
+    final interestCounts = <String, int>{};
+    for (final registration in registrations) {
+      if (registration.eventId != eventId) continue;
+      if (registration.status == RegistrationStatus.approved) going++;
+      if (!registration.isActive) continue;
+      final interests = userLookup(registration.userId)?.interests ?? const [];
+      for (final interest in interests.toSet()) {
+        interestCounts[interest] = (interestCounts[interest] ?? 0) + 1;
+      }
+    }
+    return EventStats(
+      eventId: eventId,
+      going: going,
+      interestCounts: Map.unmodifiable(interestCounts),
+    );
+  }
+
+  final String eventId;
+
+  /// Approved registrations (people holding a pass).
+  final int going;
+
+  /// Active (pending or approved) registrants per interest, the viewer
+  /// included when they have an active registration.
+  final Map<String, int> interestCounts;
+
+  /// Server time of the last change, when known.
+  final DateTime? updatedAt;
+
+  int interestCount(String interest) => interestCounts[interest] ?? 0;
+
+  bool get isEmpty =>
+      going == 0 && interestCounts.values.every((count) => count == 0);
+
+  /// Whether both hold the same counts (ignores [updatedAt]).
+  bool sameCounts(EventStats other) {
+    if (eventId != other.eventId || going != other.going) return false;
+    final keys = {...interestCounts.keys, ...other.interestCounts.keys};
+    return keys.every((key) => interestCount(key) == other.interestCount(key));
+  }
+
+  EventStats applyDelta({
+    int going = 0,
+    int interests = 0,
+    Iterable<String> interestNames = const [],
+  }) {
+    final counts = Map<String, int>.of(interestCounts);
+    if (interests != 0) {
+      for (final interest in interestNames.toSet()) {
+        final next = (counts[interest] ?? 0) + interests;
+        counts[interest] = next < 0 ? 0 : next;
+      }
+    }
+    final nextGoing = this.going + going;
+    return EventStats(
+      eventId: eventId,
+      going: nextGoing < 0 ? 0 : nextGoing,
+      interestCounts: Map.unmodifiable(counts),
+      updatedAt: updatedAt,
+    );
+  }
 }

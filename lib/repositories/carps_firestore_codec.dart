@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/carps_models.dart';
+import 'carps_repository.dart' show EventStats;
 
 class CarpsFirestoreCodec {
   const CarpsFirestoreCodec();
@@ -165,6 +166,62 @@ class CarpsFirestoreCodec {
     scannedById: _string(data, 'scannedById'),
     passId: _nullableString(data, 'passId'),
   );
+
+  /// Full recount written by the hosting team. `updatedAt` is set by the
+  /// server (the rules require it to equal the request time).
+  Map<String, Object?> encodeEventStats(EventStats value) => {
+    'eventId': value.eventId,
+    'going': value.going,
+    'interestCounts': {
+      for (final entry in value.interestCounts.entries)
+        if (entry.value > 0) entry.key: entry.value,
+    },
+    'updatedAt': FieldValue.serverTimestamp(),
+  };
+
+  /// Guest +1/-1 change merged into `eventStats/{eventId}`. Use with
+  /// `SetOptions(merge: true)`. Interest counts are only included when there
+  /// is something to change: merging an empty map would wipe existing counts.
+  Map<String, Object?> encodeEventStatsDelta({
+    required String eventId,
+    required int going,
+    required int interests,
+    required Iterable<String> interestNames,
+  }) {
+    final names = interestNames.toSet();
+    return {
+      'eventId': eventId,
+      'going': FieldValue.increment(going),
+      if (interests != 0 && names.isNotEmpty)
+        'interestCounts': {
+          for (final name in names) name: FieldValue.increment(interests),
+        },
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+  }
+
+  /// Tolerates missing or malformed counts (they are client-maintained).
+  EventStats decodeEventStats(Map<String, dynamic> data) {
+    final rawCounts = data['interestCounts'];
+    final counts = <String, int>{};
+    if (rawCounts is Map) {
+      for (final entry in rawCounts.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is String && value is num && value > 0) {
+          counts[key] = value.toInt();
+        }
+      }
+    }
+    final going = data['going'];
+    final updatedAt = data['updatedAt'];
+    return EventStats(
+      eventId: _string(data, 'eventId'),
+      going: going is num && going > 0 ? going.toInt() : 0,
+      interestCounts: Map.unmodifiable(counts),
+      updatedAt: updatedAt is Timestamp ? updatedAt.toDate() : null,
+    );
+  }
 
   Map<String, Object?> encodePost(ExperiencePost value) => {
     'id': value.id,

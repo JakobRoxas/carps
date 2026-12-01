@@ -168,13 +168,9 @@ class _EventFormViewState extends State<EventFormView> {
           coverAsset: _cover,
           capacity: capacity,
           featuredOnProfile: _featured,
+          coHostInviteeIds: _coHosts,
+          guestInviteeIds: _guests,
         );
-        for (final id in _coHosts) {
-          svc.inviteCoHost(me.id, e.id, id);
-        }
-        for (final id in _guests) {
-          svc.inviteGuest(me.id, e.id, id);
-        }
         context.pushReplacement('/event/${e.id}');
       } else {
         svc.updateEvent(
@@ -191,18 +187,18 @@ class _EventFormViewState extends State<EventFormView> {
           coverAsset: _cover,
           capacity: capacity,
           featuredOnProfile: _featured,
+          coHostInviteeIds: _isBuilder(me.id) ? _coHosts : const [],
+          guestInviteeIds: _guests,
         );
-        for (final id in _coHosts) {
-          svc.inviteCoHost(me.id, _editing!.id, id);
-        }
-        for (final id in _guests) {
-          svc.inviteGuest(me.id, _editing!.id, id);
-        }
         context.pop();
       }
     }, success: _editing == null ? 'Published!' : 'Changes saved');
     if (!ok && mounted) setState(() => _busy = false);
   }
+
+  /// Featuring and co-host invitations are builder-only choices.
+  bool _isBuilder(String userId) =>
+      _editing == null || _editing!.hostId == userId;
 
   @override
   Widget build(BuildContext context) {
@@ -229,6 +225,22 @@ class _EventFormViewState extends State<EventFormView> {
           EmptyState(
             title: 'Not your event',
             message: 'Only the hosting team can edit this listing.',
+          ),
+        ],
+      );
+    }
+    final editBlocker = _editing == null
+        ? null
+        : app.events.editBlocker(
+            app.data.eventById(_editing!.id) ?? _editing!,
+          );
+    if (editBlocker != null) {
+      return CarpsPage(
+        title: 'Edit event',
+        children: [
+          EmptyState(
+            title: 'Editing is closed',
+            message: editBlocker,
           ),
         ],
       );
@@ -507,6 +519,11 @@ class _EventFormViewState extends State<EventFormView> {
 
   Widget _details(BuildContext context) {
     final d = context.carps;
+    final app = context.app;
+    final visibilityLocked = _editing != null &&
+        !app.events.canChangeVisibility(
+          app.data.eventById(_editing!.id) ?? _editing!,
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -669,33 +686,43 @@ class _EventFormViewState extends State<EventFormView> {
         const SizedBox(height: 20),
         const CaptionLabel('Visibility'),
         const SizedBox(height: 8),
-        SegmentedTabs(
-          labels: const ['Public', 'Private'],
-          selected: _visibility == EventVisibility.public ? 0 : 1,
-          onChanged: (i) => setState(
-            () => _visibility = i == 0
-                ? EventVisibility.public
-                : EventVisibility.private,
+        if (visibilityLocked)
+          Text(
+            _visibility == EventVisibility.public ? 'Public' : 'Private',
+            style: Theme.of(context).textTheme.titleMedium,
+          )
+        else
+          SegmentedTabs(
+            labels: const ['Public', 'Private'],
+            selected: _visibility == EventVisibility.public ? 0 : 1,
+            onChanged: (i) => setState(
+              () => _visibility = i == 0
+                  ? EventVisibility.public
+                  : EventVisibility.private,
+            ),
           ),
-        ),
         const SizedBox(height: 8),
         Text(
-          _visibility == EventVisibility.public
+          visibilityLocked
+              ? 'Visibility is locked once the event starts, so posts and reviews always keep the audience attendees shared them with.'
+              : _visibility == EventVisibility.public
               ? 'Anyone can find this listing and request to join. Signed-out visitors can view it.'
               : 'Hidden from discovery and profiles. Only people you invite can see it and request to join.',
           style: TextStyle(fontSize: 12, color: d.textSecondary),
         ),
-        const SizedBox(height: 12),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Feature on my profile'),
-          subtitle: Text(
-            'Shows under Profile → Events. Listings are not posts.',
-            style: TextStyle(fontSize: 12, color: d.textSecondary),
+        if (_isBuilder(app.me!.id)) ...[
+          const SizedBox(height: 12),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Feature on my profile'),
+            subtitle: Text(
+              'Shows under Profile → Events. Listings are not posts.',
+              style: TextStyle(fontSize: 12, color: d.textSecondary),
+            ),
+            value: _featured,
+            onChanged: (v) => setState(() => _featured = v),
           ),
-          value: _featured,
-          onChanged: (v) => setState(() => _featured = v),
-        ),
+        ],
       ],
     );
   }
@@ -703,6 +730,8 @@ class _EventFormViewState extends State<EventFormView> {
   Widget _time(BuildContext context) {
     final d = context.carps;
     final svc = context.app.events;
+    final startLocked =
+        _editing != null && !svc.now.isBefore(_editing!.start);
     Future<void> pick(bool isStart) async {
       final base = isStart ? _start : _end;
       final date = await showDatePicker(
@@ -783,6 +812,27 @@ class _EventFormViewState extends State<EventFormView> {
         final useWheel = constraints.maxWidth < 600;
         Widget editor(bool isStart) {
           final value = isStart ? _start : _end;
+          if (isStart && startLocked) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const CaptionLabel('Starts'),
+                const SizedBox(height: 8),
+                Text(
+                  dateTime(value),
+                  style: TextStyle(
+                    color: d.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'The event has started, so its start time is locked.',
+                  style: TextStyle(fontSize: 12, color: d.textSecondary),
+                ),
+              ],
+            );
+          }
           if (useWheel) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -893,9 +943,12 @@ class _EventFormViewState extends State<EventFormView> {
           (u) => u.hostingEnabled && u.id != me.id && u.displayName.isNotEmpty,
         )
         .toList();
+    // The hosting team never needs a guest invitation.
     final people = context.appRead.data.users
         .where((u) => u.id != me.id && u.displayName.isNotEmpty && !u.isAdmin)
+        .where((u) => !(_editing?.isHostingTeam(u.id) ?? false))
         .toList();
+    final isBuilder = _isBuilder(me.id);
     bool alreadyCoHost(String id) =>
         _editing != null &&
         (_editing!.isHostingTeam(id) ||
@@ -933,24 +986,27 @@ class _EventFormViewState extends State<EventFormView> {
         Text('Co-hosts', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 4),
         Text(
-          'Builders you invite get hosting tools (approve requests, scan passes) only after they accept.',
+          isBuilder
+              ? 'Builders you invite get hosting tools (approve requests, scan passes) only after they accept.'
+              : "Only the event's builder can invite co-hosts.",
           style: TextStyle(fontSize: 12, color: d.textSecondary),
         ),
         const SizedBox(height: 12),
-        for (final b in visibleBuilders)
-          _PersonCheck(
-            user: b,
-            subtitle: b.builderName ?? b.handle,
-            checked: _coHosts.contains(b.id) || alreadyCoHost(b.id),
-            locked: alreadyCoHost(b.id),
-            lockedLabel: _editing?.coHostIds.contains(b.id) == true
-                ? 'Co-host'
-                : 'Invited',
-            onChanged: (v) => setState(() {
-              v ? _coHosts.add(b.id) : _coHosts.remove(b.id);
-              _guests.remove(b.id);
-            }),
-          ),
+        if (isBuilder)
+          for (final b in visibleBuilders)
+            _PersonCheck(
+              user: b,
+              subtitle: b.builderName ?? b.handle,
+              checked: _coHosts.contains(b.id) || alreadyCoHost(b.id),
+              locked: alreadyCoHost(b.id),
+              lockedLabel: _editing?.coHostIds.contains(b.id) == true
+                  ? 'Co-host'
+                  : 'Invited',
+              onChanged: (v) => setState(() {
+                v ? _coHosts.add(b.id) : _coHosts.remove(b.id);
+                _guests.remove(b.id);
+              }),
+            ),
         const SizedBox(height: 24),
         Text(
           'Private guest invitations',

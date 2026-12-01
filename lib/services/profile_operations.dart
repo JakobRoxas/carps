@@ -27,11 +27,36 @@ mixin ProfileOperations on CarpsServiceBase, EventQueryOperations, RegistrationO
     }).toList();
   }
 
+  /// Owner's own count, including private events. For any other viewer use
+  /// [attendedCountFor].
   int attendedCount(String userId) =>
       repo.attendance.where((a) => a.userId == userId).length;
 
+  /// Owner's own count, including private events. For any other viewer use
+  /// [hostedCountFor].
   int hostedCount(String userId) =>
       hostingEvents(userId).where((e) => !e.isCancelled).length;
+
+  /// Attended sessions [viewerId] may know about (null = signed out). Private
+  /// attendance counts only for the hosting team and verified attendees.
+  int attendedCountFor(String? viewerId, String userId) {
+    if (viewerId == userId) return attendedCount(userId);
+    return repo.attendance.where((a) {
+      if (a.userId != userId) return false;
+      final e = repo.event(a.eventId);
+      return e != null &&
+          canViewEvent(viewerId, e) &&
+          canViewPrivateSocial(viewerId, e);
+    }).length;
+  }
+
+  /// Hosted listings [viewerId] may see (null = signed out).
+  int hostedCountFor(String? viewerId, String userId) {
+    if (viewerId == userId) return hostedCount(userId);
+    return hostingEvents(userId)
+        .where((e) => !e.isCancelled && canViewEvent(viewerId, e))
+        .length;
+  }
 
   List<HistoryEntry> historyFor(String userId) {
     final entries = <HistoryEntry>[];

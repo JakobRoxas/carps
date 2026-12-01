@@ -843,6 +843,8 @@ class _HostToolsCard extends StatelessWidget {
         .where((r) => r.status == RegistrationStatus.pending)
         .length;
     final ended = event.isEnded(svc.now);
+    final myPresence = svc.attendanceFor(event.id, me.id);
+    final selfCheckInBlocker = svc.selfCheckInBlocker(me.id, event);
     Widget tool(IconData icon, String label, String path, {String? badge}) =>
         ListTile(
           contentPadding: EdgeInsets.zero,
@@ -938,11 +940,46 @@ class _HostToolsCard extends StatelessWidget {
               icon: const Icon(CarpsIcons.prohibit),
               label: const Text('Cancel event'),
             ),
-          if (ended && !svc.hasAttended(event.id, me.id))
+          if (myPresence != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Icon(CarpsIcons.checkCircle, color: c.success, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Your presence was recorded at ${timeOfDay(myPresence.arrivedAt)}.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (selfCheckInBlocker == null) ...[
+            const SizedBox(height: 8),
+            CarpsButton(
+              label: 'Mark me present',
+              icon: CarpsIcons.checkCircle,
+              kind: CarpsButtonKind.secondary,
+              onPressed: () => runAction(
+                context,
+                () => svc.markSelfPresent(me.id, event.id),
+                success: 'Presence recorded',
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Hosting alone doesn\'t qualify you to post a recap. Record your own presence while you\'re at the event.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ] else if (!event.isCancelled)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Hosting alone doesn\'t qualify you to post a recap. Your presence must be recorded at check-in.',
+                ended
+                    ? 'Hosting alone doesn\'t qualify you to post a recap. Your presence wasn\'t recorded during this event.'
+                    : 'Hosting alone doesn\'t qualify you to post a recap. Once the event starts, tap Mark me present here to record your presence.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),

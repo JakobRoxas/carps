@@ -54,11 +54,19 @@ mixin EventQueryOperations on CarpsServiceBase {
       repo.attendance.where((a) => a.eventId == eventId).toList()
         ..sort((a, b) => a.arrivedAt.compareTo(b.arrivedAt));
 
-  int goingCount(String eventId) => repo.registrations
-      .where(
-        (r) => r.eventId == eventId && r.status == RegistrationStatus.approved,
-      )
-      .length;
+  /// Approved guests. Only the hosting team can read the whole roster, so
+  /// everyone else gets the name-free `eventStats` count; the larger of the two
+  /// covers a stats doc that has not caught up with a local change yet.
+  int goingCount(String eventId) {
+    final local = repo.registrations
+        .where(
+          (r) =>
+              r.eventId == eventId && r.status == RegistrationStatus.approved,
+        )
+        .length;
+    final stats = repo.eventStats(eventId);
+    return stats == null || stats.going < local ? local : stats.going;
+  }
 
   /// The valid pass for this guest and event, or null (pending, declined,
   /// withdrawn and cancelled-event guests have no pass).
@@ -152,6 +160,18 @@ mixin EventQueryOperations on CarpsServiceBase {
   String? socialProof(String viewerId, CarpsEvent event) {
     final viewer = repo.user(viewerId);
     if (viewer == null) return null;
+    final stats = repo.eventStats(event.id);
+    if (stats != null && !event.isHostingTeam(viewerId)) {
+      // Guests cannot read other registrations; use the name-free counts,
+      // which include the viewer's own active request.
+      final own = registrationFor(event.id, viewerId);
+      final self =
+          own != null && own.isActive && viewer.interests.contains(event.topic)
+          ? 1
+          : 0;
+      if (stats.interestCount(event.topic) - self < 3) return null;
+      return '3+ people who like ${event.topic.toLowerCase()} are going';
+    }
     final matching = repo.registrations.where((r) {
       if (r.eventId != event.id || r.userId == viewerId || !r.isActive) {
         return false;

@@ -244,6 +244,54 @@ service cloud.firestore {
         );
     }
 
+    // Mirrors EventManagementOperations: cancelled and ended listings are
+    // frozen; once started, visibility and start stay fixed; only the
+    // builder (hostId) changes featuredOnProfile. Cancelling is a normal
+    // update (status published -> cancelled) and stays allowed until the end.
+    // Two client actions are not time-limited and so are allowed on past or
+    // cancelled listings: the builder's "Feature on my profile" toggle and
+    // adding co-hosts (accepting a co-host invitation).
+    function eventChangeAllowedNow() {
+      let oldEvent = resource.data;
+      let newEvent = request.resource.data;
+      let changed = newEvent.diff(oldEvent).affectedKeys();
+      return (
+          oldEvent.status == 'published'
+          && request.time < oldEvent.end
+          && (
+            request.time < oldEvent.start
+            || (
+              newEvent.visibility == oldEvent.visibility
+              && newEvent.start == oldEvent.start
+            )
+          )
+          && (
+            newEvent.featuredOnProfile == oldEvent.featuredOnProfile
+            || oldEvent.hostId == request.auth.uid
+          )
+        )
+        || (
+          changed.hasOnly(['featuredOnProfile'])
+          && oldEvent.hostId == request.auth.uid
+        )
+        || changed.hasOnly(['coHostIds']);
+    }
+
+    function coHostJoining(eventId) {
+      return acceptedCoHost(eventId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['coHostIds'])
+        && request.resource.data.coHostIds.size()
+          == resource.data.coHostIds.size() + 1
+        && request.resource.data.coHostIds.hasAll(resource.data.coHostIds)
+        && request.resource.data.coHostIds.hasAny([request.auth.uid]);
+    }
+
+    function eventNotStarted(eventId) {
+      return hasEvent(eventId)
+        && request.time < get(eventPath(eventId)).data.start;
+    }
+
     function validRegistrationCreate(data, uid) {
       return data.keys().hasOnly([
           'id',
@@ -261,6 +309,64 @@ service cloud.firestore {
         && hasEvent(data.eventId)
         && get(eventPath(data.eventId)).data.status == 'published'
         && get(eventPath(data.eventId)).data.start > request.time;
+    }
+
+    // eventStats/{eventId}: going = approved registrations; interestCounts =
+    // active (pending or approved) registrants per profile interest. No names
+    // or ids, so anyone who may read the event may read it.
+    function validEventStats(data, eventId) {
+      return data.keys().hasOnly([
+          'eventId',
+          'going',
+          'interestCounts',
+          'updatedAt'
+        ])
+        && data.eventId == eventId
+        && data.going is int
+        && data.going >= 0
+        && data.get('interestCounts', {}) is map
+        && data.updatedAt == request.time;
+    }
+
+    function validScannedAttendance(data) {
+      return data.passId is string
+        && exists(
+          /databases/$(database)/documents/passes/$(data.passId)
+        )
+        && get(
+          /databases/$(database)/documents/passes/$(data.passId)
+        ).data.userId == data.userId
+        && get(
+          /databases/$(database)/documents/passes/$(data.passId)
+        ).data.eventId == data.eventId
+        && get(
+          /databases/$(database)/documents/passes/$(data.passId)
+        ).data.revoked == false
+        && validPassAfterRegistration(
+          get(
+            /databases/$(database)/documents/passes/$(data.passId)
+          ).data,
+          data.passId
+        );
+    }
+
+    // Caller already checked isEventTeam(data.eventId) and
+    // scannedById == request.auth.uid.
+    function validSelfAttendance(data) {
+      let listing = get(eventPath(data.eventId)).data;
+      return data.keys().hasOnly([
+          'eventId',
+          'userId',
+          'arrivedAt',
+          'scannedById',
+          'passId'
+        ])
+        && data.userId == request.auth.uid
+        && data.get('passId', null) == null
+        && data.arrivedAt is timestamp
+        && listing.status == 'published'
+        && request.time >= listing.start
+        && request.time < listing.end;
     }
 
     function validPassAfterRegistration(data, passId) {
@@ -453,11 +559,19 @@ service cloud.firestore {
         && get(profilePath(request.auth.uid)).data.hostingEnabled == true
         && request.resource.data.coHostIds == []
         && request.resource.data.status == 'published';
+      // coHostJoining: an accepted co-host is not on the team until this
+      // write lands, so isEventTeam() is still false for them here.
       allow update: if signedIn()
         && validEvent(request.resource.data)
         && request.resource.data.id == eventId
-        && isEventTeam(eventId)
-        && eventTeamCanChange(eventId);
+        && (
+          (
+            isEventTeam(eventId)
+            && eventTeamCanChange(eventId)
+            && eventChangeAllowedNow()
+          )
+          || coHostJoining(eventId)
+        );
       allow delete: if false;
     }
 
@@ -515,14 +629,13 @@ service cloud.firestore {
     }
 
     match /registrations/{registrationId} {
+      // Only the registrant and the event's hosting team, for public and
+      // private events alike. Everyone else sees name-free counts in
+      // eventStats.
       allow read: if signedIn()
         && (
           resource.data.userId == request.auth.uid
           || isEventTeam(resource.data.eventId)
-          || (
-            hasEvent(resource.data.eventId)
-            && get(eventPath(resource.data.eventId)).data.visibility == 'public'
-          )
         );
       allow create: if signedIn()
         && validRegistrationCreate(request.resource.data, request.auth.uid);
@@ -548,13 +661,17 @@ service cloud.firestore {
               .hasOnly(['status', 'decidedAt', 'passId', 'note'])
             && (
               request.resource.data.status == 'declined'
-              || validRegistrationPass(request.resource.data)
+              || (
+                validRegistrationPass(request.resource.data)
+                && eventNotStarted(resource.data.eventId)
+              )
             )
           )
           || (
             resource.data.userId == request.auth.uid
             && request.resource.data.status == 'withdrawn'
             && resource.data.status in ['pending', 'approved']
+            && eventNotStarted(resource.data.eventId)
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['status', 'decidedAt', 'note'])
           )
@@ -562,6 +679,7 @@ service cloud.firestore {
             resource.data.userId == request.auth.uid
             && resource.data.status == 'withdrawn'
             && request.resource.data.status == 'pending'
+            && eventNotStarted(resource.data.eventId)
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['status', 'requestedAt', 'decidedAt', 'passId', 'note'])
           )
@@ -608,6 +726,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.id == passId
         && isEventTeam(request.resource.data.eventId)
+        && eventNotStarted(request.resource.data.eventId)
         && validPassAfterRegistration(request.resource.data, passId);
       allow update: if signedIn()
         && request.resource.data.id == resource.data.id
@@ -625,41 +744,65 @@ service cloud.firestore {
     }
 
     match /attendance/{attendanceId} {
+      // The person, the hosting team, and fellow checked-in attendees of the
+      // same event (so they can tag each other). Lists must filter by userId
+      // (own records) or eventId (team or fellow attendee).
       allow read: if signedIn()
         && (
           resource.data.userId == request.auth.uid
           || isEventTeam(resource.data.eventId)
-          || (
-            hasEvent(resource.data.eventId)
-            && get(eventPath(resource.data.eventId)).data.visibility == 'public'
-          )
+          || hasAttendance(resource.data.eventId, request.auth.uid)
         );
+      // Either a hosting-team member scans a guest's valid pass, or a
+      // hosting-team member records their OWN presence (no pass, no
+      // registration) while the event is running.
       allow create: if signedIn()
         && attendanceId == (request.resource.data.eventId + '_'
           + request.resource.data.userId)
         && request.resource.data.scannedById == request.auth.uid
         && isEventTeam(request.resource.data.eventId)
-        && exists(
-          /databases/$(database)/documents/passes/$(request.resource.data.passId)
-        )
-        && get(
-          /databases/$(database)/documents/passes/$(request.resource.data.passId)
-        ).data.userId == request.resource.data.userId
-        && get(
-          /databases/$(database)/documents/passes/$(request.resource.data.passId)
-        ).data.eventId == request.resource.data.eventId
-        && get(
-          /databases/$(database)/documents/passes/$(request.resource.data.passId)
-        ).data.revoked == false
-        && validPassAfterRegistration(
-          get(
-            /databases/$(database)/documents/passes/$(request.resource.data.passId)
-          ).data,
-          request.resource.data.passId
+        && (
+          validScannedAttendance(request.resource.data)
+          || validSelfAttendance(request.resource.data)
         );
       allow update: if isAdmin()
         && request.resource.data.eventId == resource.data.eventId
         && request.resource.data.userId == resource.data.userId;
+      allow delete: if false;
+    }
+
+    match /eventStats/{eventId} {
+      allow read: if signedIn() && canReadEvent(eventId);
+      // The hosting team holds the full roster and writes exact recounts.
+      // A registrant (someone with a registration doc for this event) may
+      // only nudge the counts after changing their own registration: going
+      // by at most one, plus interestCounts and updatedAt.
+      // Rules cannot verify that a delta matches the registration change or
+      // the registrant's profile interests (no loops over map keys), so a
+      // registrant could skew interestCounts. The counts are name-free and
+      // only drive "spots left" and social proof; the hosting team's next
+      // recount overwrites any drift.
+      allow create: if signedIn()
+        && validEventStats(request.resource.data, eventId)
+        && (
+          isEventTeam(eventId)
+          || (
+            exists(registrationPath(eventId, request.auth.uid))
+            && request.resource.data.going <= 1
+          )
+        );
+      allow update: if signedIn()
+        && validEventStats(request.resource.data, eventId)
+        && (
+          isEventTeam(eventId)
+          || (
+            exists(registrationPath(eventId, request.auth.uid))
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['going', 'interestCounts', 'updatedAt'])
+            && request.resource.data.going - resource.data.going <= 1
+            && resource.data.going - request.resource.data.going <= 1
+          )
+        );
       allow delete: if false;
     }
 

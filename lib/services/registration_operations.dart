@@ -61,6 +61,10 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
       throw const RuleViolation('This request was already decided.');
     }
     if (event.isCancelled) throw const RuleViolation('This event was cancelled.');
+    if (approve && !canApprove(event)) {
+      throw const RuleViolation(
+          'Approvals close when the event starts. You can still decline.');
+    }
     if (!approve) {
       repo.saveRegistration(
           reg.copyWith(status: RegistrationStatus.declined, decidedAt: now));
@@ -89,6 +93,10 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
         '${event.title}. Open My RSVPs to show your QR pass at the venue.',
         eventId: event.id);
   }
+
+  /// Approvals (and new passes) are only possible before the event starts.
+  bool canApprove(CarpsEvent event) =>
+      !event.isCancelled && now.isBefore(event.start);
 
   String _newToken(String eventId, String userId) {
     // Unique per guest + event; includes a counter so re-approval after a
@@ -133,8 +141,11 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
     if (pass == null) return const ScanResult(ScanOutcome.invalid);
     final guest = repo.user(pass.userId);
     if (pass.eventId != eventId) {
+      // Only name the other event if the scanning host may see it.
+      final other = repo.event(pass.eventId);
       return ScanResult(ScanOutcome.wrongEvent,
-          guest: guest, event: repo.event(pass.eventId));
+          guest: guest,
+          event: other != null && canViewEvent(actorId, other) ? other : null);
     }
     final reg = registrationFor(eventId, pass.userId);
     if (pass.revoked || reg?.status == RegistrationStatus.withdrawn) {
@@ -163,6 +174,38 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
         eventId: eventId);
     return ScanResult(ScanOutcome.checkedIn,
         guest: guest, arrivedAt: record.arrivedAt);
+  }
+
+  /// Why [userId] cannot record their own presence right now, or null.
+  String? selfCheckInBlocker(String userId, CarpsEvent event) {
+    if (!event.isHostingTeam(userId)) {
+      return 'Only the hosting team can record their own presence.';
+    }
+    if (event.isCancelled) return 'This event was cancelled.';
+    if (now.isBefore(event.start)) {
+      return 'You can mark yourself present once the event starts.';
+    }
+    if (event.isEnded(now)) return 'This event has ended.';
+    return null;
+  }
+
+  /// The hosting team records a participating builder's or co-host's own
+  /// presence during the event. Idempotent: a second call returns the
+  /// existing record. Not counted in turnout unless the host also registered.
+  Attendance markSelfPresent(String userId, String eventId) {
+    final event = requireEvent(eventId);
+    final existing = attendanceFor(eventId, userId);
+    if (existing != null && event.isHostingTeam(userId)) return existing;
+    final blocker = selfCheckInBlocker(userId, event);
+    if (blocker != null) throw RuleViolation(blocker);
+    final record = Attendance(
+      eventId: eventId,
+      userId: userId,
+      arrivedAt: now,
+      scannedById: userId,
+    );
+    repo.saveAttendance(record);
+    return record;
   }
 
   /// Demo control: moves the event's end to "now" so it becomes Ended, exactly

@@ -65,7 +65,7 @@ class FollowedView extends StatelessWidget {
                         Icon(CarpsIcons.starFill, size: 12, color: c.accentFill),
                         const SizedBox(width: 4),
                         Text(
-                            '${rating.average?.toStringAsFixed(1) ?? 'No reviews yet'} · ${svc.hostedCount(b.id)} hosted',
+                            '${rating.average?.toStringAsFixed(1) ?? 'No reviews yet'} · ${svc.hostedCountFor(me.id, b.id)} hosted',
                             style: Theme.of(context).textTheme.bodySmall),
                       ]),
                     ],

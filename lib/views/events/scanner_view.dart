@@ -68,7 +68,12 @@ class _ScannerViewState extends State<ScannerView> {
         .registrationsForEvent(event.id)
         .where((r) => r.status == RegistrationStatus.approved)
         .toList();
-    final checkedIn = svc.attendanceForEvent(event.id).length;
+    // Guests only: a host's own recorded presence is not a guest arrival.
+    final approvedIds = approved.map((r) => r.userId).toSet();
+    final checkedIn = svc
+        .attendanceForEvent(event.id)
+        .where((a) => approvedIds.contains(a.userId))
+        .length;
     // Passes a guest might hold up: this event's passes plus passes for the
     // host's other events (so wrong-event scans can be tried).
     final presentable = app.data.passes.where((p) {
@@ -348,7 +353,7 @@ class _ScannerViewState extends State<ScannerView> {
       ScanOutcome.wrongEvent => (
         CarpsIcons.xCircleFill,
         'Wrong event',
-        'This pass is for ${r.event?.title ?? 'another event'}. No arrival recorded.',
+        'This pass is for ${r.event?.title ?? 'a different event'}. No arrival recorded.',
       ),
       ScanOutcome.invalid => (
         CarpsIcons.xCircleFill,

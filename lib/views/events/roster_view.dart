@@ -186,25 +186,24 @@ class _RosterViewState extends State<RosterView> {
               ),
             ),
             Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: DarkSheet(
-                    fill: false,
-                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
-                    child: Builder(
-                      builder: (context) => RefreshIndicator(
-                        onRefresh: app.refresh,
-                        child: ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: EdgeInsets.zero,
-                          children: switch (_tab) {
-                            0 => _pending(context, pending),
-                            1 => _approved(context, approved, ended),
-                            _ => _other(context, other),
-                          },
+              child: DarkSheet(
+                maxContentWidth: 720,
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
+                child: Builder(
+                  builder: (context) => RefreshIndicator(
+                    onRefresh: app.refresh,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.zero,
+                      children: switch (_tab) {
+                        0 => _pending(
+                          context,
+                          pending,
+                          canApprove: svc.canApprove(event),
                         ),
-                      ),
+                        1 => _approved(context, approved, ended),
+                        _ => _other(context, other),
+                      },
                     ),
                   ),
                 ),
@@ -216,7 +215,11 @@ class _RosterViewState extends State<RosterView> {
     );
   }
 
-  List<Widget> _pending(BuildContext context, List<Registration> pending) {
+  List<Widget> _pending(
+    BuildContext context,
+    List<Registration> pending, {
+    required bool canApprove,
+  }) {
     final app = context.app;
     final svc = app.registrations;
     final d = context.carps;
@@ -235,6 +238,22 @@ class _RosterViewState extends State<RosterView> {
         ],
       ),
       const SizedBox(height: 12),
+      if (!canApprove && pending.isNotEmpty) ...[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(CarpsIcons.info, color: d.textSecondary, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Approvals closed when the event started, so no new passes can be issued. You can still decline open requests.',
+                style: TextStyle(fontSize: 12, color: d.textSecondary),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+      ],
       if (pending.isEmpty)
         const EmptyState(
           title: 'All caught up',
@@ -246,6 +265,7 @@ class _RosterViewState extends State<RosterView> {
           padding: const EdgeInsets.only(bottom: 12),
           child: _RequestCard(
             registration: r,
+            canApprove: canApprove,
             onDecide: (approve) {
               final guest = app.data.userById(r.userId)?.displayName ?? 'Guest';
               runAction(
@@ -334,8 +354,13 @@ class _RosterViewState extends State<RosterView> {
 }
 
 class _RequestCard extends StatelessWidget {
-  const _RequestCard({required this.registration, required this.onDecide});
+  const _RequestCard({
+    required this.registration,
+    required this.onDecide,
+    this.canApprove = true,
+  });
   final Registration registration;
+  final bool canApprove;
   final ValueChanged<bool> onDecide;
 
   @override
@@ -344,7 +369,8 @@ class _RequestCard extends StatelessWidget {
     final svc = app.registrations;
     final d = context.carps;
     final u = app.data.userById(registration.userId);
-    final attended = u == null ? 0 : app.profiles.attendedCount(u.id);
+    final attended =
+        u == null ? 0 : app.profiles.attendedCountFor(app.me?.id, u.id);
     final invited =
         svc.guestInvitation(registration.eventId, registration.userId) != null;
     return Container(
@@ -420,14 +446,16 @@ class _RequestCard extends StatelessWidget {
                   onPressed: () => onDecide(false),
                 ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: CarpsButton(
-                  label: 'Approve',
-                  height: 46,
-                  onPressed: () => onDecide(true),
+              if (canApprove) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: CarpsButton(
+                    label: 'Approve',
+                    height: 46,
+                    onPressed: () => onDecide(true),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ],

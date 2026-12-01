@@ -71,24 +71,24 @@ class _RsvpsViewState extends State<RsvpsView> {
           children: [
             BackHeader(title: 'My RSVPs'),
             Expanded(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: SizedBox.expand(
-                    child: RefreshIndicator(
-                      onRefresh: app.refresh,
-                      child: CustomScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: [
-                          SliverToBoxAdapter(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: c.canvas,
-                                borderRadius: const BorderRadius.vertical(
-                                  bottom: Radius.elliptical(400, 40),
-                                ),
-                              ),
-                              padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+              child: SizedBox.expand(
+                child: RefreshIndicator(
+                  onRefresh: app.refresh,
+                  child: CustomScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: c.canvas,
+                            borderRadius: const BorderRadius.vertical(
+                              bottom: Radius.elliptical(400, 40),
+                            ),
+                          ),
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 720),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
@@ -139,78 +139,79 @@ class _RsvpsViewState extends State<RsvpsView> {
                               ),
                             ),
                           ),
-                          SliverToBoxAdapter(
-                            child: DarkSheet(
-                              padding: EdgeInsets.fromLTRB(
-                                16,
-                                28,
-                                16,
-                                32 + MediaQuery.paddingOf(context).bottom,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (_day != null)
-                                    Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: 12,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              'Showing ${shortDate(_day!)}',
-                                              style: TextStyle(
-                                                color: c.onInverseSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                          TextButton(
-                                            onPressed: () =>
-                                                setState(() => _day = null),
-                                            child: const Text('Show all'),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  if (shown.isEmpty)
-                                    if (_day == null)
-                                      EmptyState(
-                                        title: 'No upcoming RSVPs',
-                                        message: 'Requests you send and private invitations you receive show up here.',
-                                        actionLabel: 'Find an event',
-                                        onAction: () => context.go('/home'),
-                                      )
-                                    else
-                                      const EmptyState(
-                                        title: 'No RSVPs on this day',
-                                        message: 'Choose another date or show all RSVPs.',
-                                      ),
-                                  for (final item in shown)
-                                    _TimelineRow(
-                                      time: item.event.start,
-                                      highlight: item == upNext,
-                                      child: item == upNext
-                                          ? _UpNextCard(item: item)
-                                          : _RsvpCard(item: item),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          // Extend the sheet color without adding scrollable
-                          // space. This also paints behind a bottom-edge bounce.
-                          SliverFillRemaining(
-                            hasScrollBody: false,
-                            fillOverscroll: true,
-                            child: ColoredBox(
-                              color: context.carps.inverse,
-                              child: const Align(),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
+                      SliverToBoxAdapter(
+                        child: DarkSheet(
+                          maxContentWidth: 720,
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            28,
+                            16,
+                            32 + MediaQuery.paddingOf(context).bottom,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_day != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: 12,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'Showing ${shortDate(_day!)}',
+                                          style: TextStyle(
+                                            color: c.onInverseSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () =>
+                                            setState(() => _day = null),
+                                        child: const Text('Show all'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              if (shown.isEmpty)
+                                if (_day == null)
+                                  EmptyState(
+                                    title: 'No upcoming RSVPs',
+                                    message: 'Requests you send and private invitations you receive show up here.',
+                                    actionLabel: 'Find an event',
+                                    onAction: () => context.go('/home'),
+                                  )
+                                else
+                                  const EmptyState(
+                                    title: 'No RSVPs on this day',
+                                    message: 'Choose another date or show all RSVPs.',
+                                  ),
+                              for (final item in shown)
+                                _TimelineRow(
+                                  time: item.event.start,
+                                  highlight: item == upNext,
+                                  child: item == upNext
+                                      ? _UpNextCard(item: item)
+                                      : _RsvpCard(item: item),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Extend the sheet color without adding scrollable
+                      // space. This also paints behind a bottom-edge bounce.
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        fillOverscroll: true,
+                        child: ColoredBox(
+                          color: context.carps.inverse,
+                          child: const Align(),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

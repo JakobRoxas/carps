@@ -615,14 +615,29 @@ class DarkSheet extends StatelessWidget {
     this.padding = const EdgeInsets.fromLTRB(16, 28, 16, 32),
     this.fill = false,
     this.roundBottom = false,
+    this.maxContentWidth,
   });
   final Widget child;
   final EdgeInsets padding;
   final bool fill;
   final bool roundBottom;
 
+  /// The sheet spans the full width; its content is capped and centred at
+  /// this width (wide web windows).
+  final double? maxContentWidth;
+
   @override
   Widget build(BuildContext context) {
+    final maxWidth = maxContentWidth;
+    final child = maxWidth == null
+        ? this.child
+        : Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: this.child,
+            ),
+          );
     return Container(
       width: double.infinity,
       constraints: fill
@@ -644,6 +659,54 @@ class DarkSheet extends StatelessWidget {
           child: Material(type: MaterialType.transparency, child: child),
         ),
       ),
+    );
+  }
+}
+
+/// Scroll body for pages that end in a [DarkSheet]: a light header capped at
+/// [maxWidth], then the black sheet edge to edge. The black continues to the
+/// bottom of the window, so short content (wide web windows) and overscroll
+/// never show a light strip below the sheet.
+///
+/// The filler is a separate sliver (not the sheet stretched) so sheet content
+/// never has to report intrinsic sizes.
+class SheetScroll extends StatelessWidget {
+  const SheetScroll({
+    super.key,
+    required this.header,
+    required this.sheet,
+    this.maxWidth = 720,
+  });
+
+  final List<Widget> header;
+
+  /// Give it `maxContentWidth` so its content lines up with [header].
+  final DarkSheet sheet;
+  final double maxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomScrollView(
+      physics: const ClampingScrollPhysics(),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: header,
+              ),
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(child: sheet),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          fillOverscroll: true,
+          child: ColoredBox(color: CarpsColors.light.inverse),
+        ),
+      ],
     );
   }
 }
