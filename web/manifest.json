@@ -1,11 +1,11 @@
 {
-    "name": "carps",
-    "short_name": "carps",
+    "name": "CARPS",
+    "short_name": "CARPS",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#FFFFFF",
+    "theme_color": "#E8590C",
+    "description": "Are you game? Find in-person community events and the people who host them.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

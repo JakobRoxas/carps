@@ -32,7 +32,7 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
     if (event.isCancelled) return 'Cancelled sessions never qualify for posting.';
     if (!hasAttended(event.id, userId)) {
       return event.isHostingTeam(userId)
-          ? 'Hosting alone does not count. Your presence must be recorded at check-in.'
+          ? 'Hosting alone does not count. Use "Mark me present" during the event to record your presence.'
           : 'Only checked-in attendees can post about this session.';
     }
     if (!event.isEnded(now)) return 'You can post once the session ends.';
@@ -43,12 +43,12 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
       repo.events.where((e) => canPostAbout(userId, e)).toList()
         ..sort((a, b) => b.start.compareTo(a.start));
 
-  /// Builder + accepted co-hosts + checked-in peers from that same session.
+  /// The event's builder + checked-in attendees of that same session
+  /// (co-hosts only if their presence was recorded). Never the author.
   List<UserProfile> tagCandidates(String eventId, String authorId) {
     final event = requireEvent(eventId);
     final ids = <String>{
       event.hostId,
-      ...event.coHostIds,
       ...attendanceForEvent(eventId).map((a) => a.userId),
     }..remove(authorId);
     return ids.map(repo.user).whereType<UserProfile>().toList();

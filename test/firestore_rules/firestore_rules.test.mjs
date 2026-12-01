@@ -12,7 +12,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   query,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -214,7 +216,16 @@ test('users can create pending registrations only as themselves', async () => {
       read: false,
     }),
   );
+  // Registrants read their own registrations, never the event roster.
   await assertSucceeds(
+    getDocs(
+      query(
+        collection(memberDb, 'registrations'),
+        where('userId', '==', 'member1'),
+      ),
+    ),
+  );
+  await assertFails(
     getDocs(
       query(
         collection(memberDb, 'registrations'),
@@ -358,4 +369,455 @@ test('admins can remove reported posts authored by other members', async () => {
 
   const adminDb = environment.authenticatedContext('admin1').firestore();
   await assertSucceeds(deleteDoc(doc(adminDb, 'posts/post1')));
+});
+
+test('public event rosters are limited to the registrant and the hosting team', async () => {
+  const registration = (userId, status = 'approved') => ({
+    id: `reg_public1_${userId}`,
+    eventId: 'public1',
+    userId,
+    status,
+    requestedAt: new Date(),
+    decidedAt: null,
+    passId: null,
+  });
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(
+      doc(adminDb, 'events/public1'),
+      event('public1', 'host1', 'public'),
+    );
+    await setDoc(
+      doc(adminDb, 'registrations/reg_public1_guest1'),
+      registration('guest1'),
+    );
+    await setDoc(doc(adminDb, 'attendance/public1_guest1'), {
+      eventId: 'public1',
+      userId: 'guest1',
+      arrivedAt: new Date(),
+      scannedById: 'host1',
+      passId: 'pass1',
+    });
+  });
+
+  const guestDb = environment.authenticatedContext('guest1').firestore();
+  const hostDb = environment.authenticatedContext('host1').firestore();
+  const outsiderDb = environment.authenticatedContext('outsider1').firestore();
+
+  await assertSucceeds(getDoc(doc(guestDb, 'registrations/reg_public1_guest1')));
+  await assertSucceeds(getDoc(doc(hostDb, 'registrations/reg_public1_guest1')));
+  await assertFails(getDoc(doc(outsiderDb, 'registrations/reg_public1_guest1')));
+  await assertFails(
+    getDocs(
+      query(
+        collection(outsiderDb, 'registrations'),
+        where('eventId', '==', 'public1'),
+      ),
+    ),
+  );
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(hostDb, 'registrations'),
+        where('eventId', '==', 'public1'),
+      ),
+    ),
+  );
+
+  await assertSucceeds(getDoc(doc(guestDb, 'attendance/public1_guest1')));
+  await assertSucceeds(getDoc(doc(hostDb, 'attendance/public1_guest1')));
+  await assertFails(getDoc(doc(outsiderDb, 'attendance/public1_guest1')));
+  await assertFails(
+    getDocs(
+      query(
+        collection(outsiderDb, 'attendance'),
+        where('eventId', '==', 'public1'),
+      ),
+    ),
+  );
+});
+
+test('checked-in attendees can see fellow attendees of the same event only', async () => {
+  const arrival = (eventId, userId) => ({
+    eventId,
+    userId,
+    arrivedAt: new Date(),
+    scannedById: 'host1',
+    passId: `pass_${eventId}_${userId}`,
+  });
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(doc(adminDb, 'events/private1'), event('private1', 'host1'));
+    await setDoc(doc(adminDb, 'events/private2'), event('private2', 'host1'));
+    await setDoc(
+      doc(adminDb, 'attendance/private1_guest1'),
+      arrival('private1', 'guest1'),
+    );
+    await setDoc(
+      doc(adminDb, 'attendance/private1_guest2'),
+      arrival('private1', 'guest2'),
+    );
+    await setDoc(
+      doc(adminDb, 'attendance/private2_guest3'),
+      arrival('private2', 'guest3'),
+    );
+  });
+
+  const guestDb = environment.authenticatedContext('guest1').firestore();
+  const bookedDb = environment.authenticatedContext('booked1').firestore();
+
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(guestDb, 'attendance'),
+        where('eventId', '==', 'private1'),
+      ),
+    ),
+  );
+  await assertSucceeds(getDoc(doc(guestDb, 'attendance/private1_guest2')));
+  // Attending one event does not open another event's roster.
+  await assertFails(getDoc(doc(guestDb, 'attendance/private2_guest3')));
+  await assertFails(
+    getDocs(
+      query(
+        collection(guestDb, 'attendance'),
+        where('eventId', '==', 'private2'),
+      ),
+    ),
+  );
+  // Not checked in: no roster.
+  await assertFails(
+    getDocs(
+      query(
+        collection(bookedDb, 'attendance'),
+        where('eventId', '==', 'private1'),
+      ),
+    ),
+  );
+});
+
+test('event stats are name-free counts written by the team or by registrants', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(
+      doc(adminDb, 'events/public1'),
+      event('public1', 'host1', 'public'),
+    );
+    await setDoc(doc(adminDb, 'events/private1'), event('private1', 'host1'));
+    await setDoc(doc(adminDb, 'registrations/reg_public1_guest1'), {
+      id: 'reg_public1_guest1',
+      eventId: 'public1',
+      userId: 'guest1',
+      status: 'pending',
+      requestedAt: new Date(),
+      decidedAt: null,
+      passId: null,
+    });
+    await setDoc(doc(adminDb, 'eventStats/private1'), {
+      eventId: 'private1',
+      going: 2,
+      interestCounts: {},
+      updatedAt: new Date(),
+    });
+  });
+
+  const hostDb = environment.authenticatedContext('host1').firestore();
+  const guestDb = environment.authenticatedContext('guest1').firestore();
+  const outsiderDb = environment.authenticatedContext('outsider1').firestore();
+  const unauthenticatedDb = environment.unauthenticatedContext().firestore();
+  const publicStats = (db) => doc(db, 'eventStats/public1');
+
+  // Hosting team writes a full recount.
+  await assertSucceeds(
+    setDoc(publicStats(hostDb), {
+      eventId: 'public1',
+      going: 3,
+      interestCounts: { 'Running & Fitness': 4 },
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    setDoc(publicStats(hostDb), {
+      eventId: 'public1',
+      going: 3,
+      interestCounts: {},
+      names: ['guest1'],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    setDoc(publicStats(hostDb), {
+      eventId: 'other',
+      going: 3,
+      interestCounts: {},
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    setDoc(publicStats(hostDb), {
+      eventId: 'public1',
+      going: -1,
+      interestCounts: {},
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Anyone who may read the event may read its stats.
+  await assertSucceeds(getDoc(publicStats(outsiderDb)));
+  await assertFails(getDoc(publicStats(unauthenticatedDb)));
+  await assertFails(getDoc(doc(outsiderDb, 'eventStats/private1')));
+  await assertSucceeds(getDoc(doc(hostDb, 'eventStats/private1')));
+
+  // A registrant applies +1/-1 deltas.
+  await assertSucceeds(
+    setDoc(
+      publicStats(guestDb),
+      {
+        eventId: 'public1',
+        going: increment(1),
+        interestCounts: { 'Running & Fitness': increment(1) },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  );
+  await assertSucceeds(
+    setDoc(
+      publicStats(guestDb),
+      {
+        eventId: 'public1',
+        going: increment(-1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  );
+  await assertFails(
+    setDoc(
+      publicStats(guestDb),
+      {
+        eventId: 'public1',
+        going: increment(2),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  );
+  await assertFails(
+    setDoc(publicStats(guestDb), {
+      eventId: 'public1',
+      going: 0,
+      interestCounts: {},
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // No registration for the event: no writes.
+  await assertFails(
+    setDoc(
+      publicStats(outsiderDb),
+      {
+        eventId: 'public1',
+        going: increment(1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  );
+  await assertFails(deleteDoc(publicStats(hostDb)));
+});
+
+const hoursFromNow = (hours) => new Date(Date.now() + hours * 60 * 60 * 1000);
+
+const timedEvent = (id, hostId, startHours, endHours, overrides = {}) => ({
+  ...event(id, hostId, 'public'),
+  start: hoursFromNow(startHours),
+  end: hoursFromNow(endHours),
+  ...overrides,
+});
+
+test('hosting team members may record their own presence only during the event', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(
+      doc(adminDb, 'events/live1'),
+      timedEvent('live1', 'host1', -1, 2, { coHostIds: ['cohost1'] }),
+    );
+    await setDoc(doc(adminDb, 'events/later1'), timedEvent('later1', 'host1', 2, 4));
+    await setDoc(doc(adminDb, 'events/past1'), timedEvent('past1', 'host1', -4, -2));
+    await setDoc(
+      doc(adminDb, 'events/cancelled1'),
+      timedEvent('cancelled1', 'host1', -1, 2, { status: 'cancelled' }),
+    );
+  });
+  const self = (eventId, userId, overrides = {}) => ({
+    eventId,
+    userId,
+    arrivedAt: new Date(),
+    scannedById: userId,
+    passId: null,
+    ...overrides,
+  });
+  const hostDb = environment.authenticatedContext('host1').firestore();
+  const coHostDb = environment.authenticatedContext('cohost1').firestore();
+  const guestDb = environment.authenticatedContext('guest1').firestore();
+
+  // A self record never carries a pass.
+  await assertFails(
+    setDoc(
+      doc(coHostDb, 'attendance/live1_cohost1'),
+      self('live1', 'cohost1', { passId: 'pass_missing' }),
+    ),
+  );
+  await assertSucceeds(setDoc(doc(hostDb, 'attendance/live1_host1'), self('live1', 'host1')));
+  await assertSucceeds(
+    setDoc(doc(coHostDb, 'attendance/live1_cohost1'), self('live1', 'cohost1')),
+  );
+  // Not on the team, or recording someone else without a pass.
+  await assertFails(setDoc(doc(guestDb, 'attendance/live1_guest1'), self('live1', 'guest1')));
+  await assertFails(
+    setDoc(
+      doc(hostDb, 'attendance/live1_guest1'),
+      self('live1', 'guest1', { scannedById: 'host1' }),
+    ),
+  );
+  // Outside the event window, or cancelled.
+  await assertFails(setDoc(doc(hostDb, 'attendance/later1_host1'), self('later1', 'host1')));
+  await assertFails(setDoc(doc(hostDb, 'attendance/past1_host1'), self('past1', 'host1')));
+  await assertFails(
+    setDoc(doc(hostDb, 'attendance/cancelled1_host1'), self('cancelled1', 'host1')),
+  );
+});
+
+test('event updates follow the listing lifecycle', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(
+      doc(adminDb, 'events/upcoming1'),
+      timedEvent('upcoming1', 'host1', 2, 4, { coHostIds: ['cohost1'] }),
+    );
+    await setDoc(
+      doc(adminDb, 'events/live1'),
+      timedEvent('live1', 'host1', -1, 2, { coHostIds: ['cohost1'] }),
+    );
+    await setDoc(doc(adminDb, 'events/past1'), timedEvent('past1', 'host1', -4, -2));
+    await setDoc(
+      doc(adminDb, 'events/cancelled1'),
+      timedEvent('cancelled1', 'host1', 2, 4, { status: 'cancelled' }),
+    );
+  });
+  const hostDb = environment.authenticatedContext('host1').firestore();
+  const coHostDb = environment.authenticatedContext('cohost1').firestore();
+  const ref = (db, id) => doc(db, `events/${id}`);
+
+  // Before start: anything valid, including visibility and start.
+  await assertSucceeds(
+    updateDoc(ref(hostDb, 'upcoming1'), {
+      visibility: 'private',
+      start: hoursFromNow(3),
+      title: 'Renamed session',
+    }),
+  );
+  // Featuring is builder-only.
+  await assertFails(updateDoc(ref(coHostDb, 'upcoming1'), { featuredOnProfile: true }));
+  await assertSucceeds(updateDoc(ref(hostDb, 'upcoming1'), { featuredOnProfile: true }));
+
+  // Started: visibility and start are fixed; other edits and cancelling work.
+  await assertFails(updateDoc(ref(hostDb, 'live1'), { visibility: 'private' }));
+  await assertFails(updateDoc(ref(hostDb, 'live1'), { start: hoursFromNow(-0.5) }));
+  await assertSucceeds(updateDoc(ref(coHostDb, 'live1'), { venue: 'North gate' }));
+  await assertSucceeds(updateDoc(ref(coHostDb, 'live1'), { status: 'cancelled' }));
+
+  // Ended or cancelled: frozen, except the builder's featuring toggle.
+  await assertFails(updateDoc(ref(hostDb, 'past1'), { title: 'Late rename' }));
+  await assertFails(updateDoc(ref(hostDb, 'past1'), { status: 'cancelled' }));
+  await assertSucceeds(updateDoc(ref(hostDb, 'past1'), { featuredOnProfile: true }));
+  await assertFails(updateDoc(ref(hostDb, 'cancelled1'), { status: 'published' }));
+  await assertFails(updateDoc(ref(hostDb, 'cancelled1'), { title: 'Back again' }));
+});
+
+test('an accepted co-host can add themselves to the hosting team', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(doc(adminDb, 'events/upcoming1'), timedEvent('upcoming1', 'host1', 2, 4));
+    await setDoc(doc(adminDb, 'invitations/inv1'), {
+      id: 'inv1',
+      eventId: 'upcoming1',
+      inviteeId: 'cohost1',
+      invitedById: 'host1',
+      kind: 'coHost',
+      status: 'accepted',
+      createdAt: new Date(),
+    });
+    await setDoc(doc(adminDb, 'eventAccess/upcoming1_cohost1'), {
+      eventId: 'upcoming1',
+      userId: 'cohost1',
+      invitationId: 'inv1',
+    });
+  });
+  const coHostDb = environment.authenticatedContext('cohost1').firestore();
+  const outsiderDb = environment.authenticatedContext('outsider1').firestore();
+
+  await assertFails(
+    updateDoc(doc(coHostDb, 'events/upcoming1'), {
+      coHostIds: ['cohost1'],
+      title: 'Taken over',
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(outsiderDb, 'events/upcoming1'), { coHostIds: ['outsider1'] }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(coHostDb, 'events/upcoming1'), { coHostIds: ['cohost1'] }),
+  );
+});
+
+test('requests cannot be approved once the event has started', async () => {
+  const pending = (eventId, userId) => ({
+    id: `reg_${eventId}_${userId}`,
+    eventId,
+    userId,
+    status: 'pending',
+    requestedAt: new Date(),
+    decidedAt: null,
+    passId: null,
+  });
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(doc(adminDb, 'events/live1'), timedEvent('live1', 'host1', -1, 2));
+    await setDoc(
+      doc(adminDb, 'registrations/reg_live1_guest1'),
+      pending('live1', 'guest1'),
+    );
+    await setDoc(
+      doc(adminDb, 'registrations/reg_live1_guest2'),
+      pending('live1', 'guest2'),
+    );
+  });
+  const hostDb = environment.authenticatedContext('host1').firestore();
+
+  const approval = writeBatch(hostDb);
+  approval.set(doc(hostDb, 'passes/pass_live'), {
+    id: 'pass_live',
+    token: 'CARPS-late-token',
+    eventId: 'live1',
+    userId: 'guest1',
+    registrationId: 'reg_live1_guest1',
+    issuedAt: new Date(),
+    revoked: false,
+  });
+  approval.set(doc(hostDb, 'registrations/reg_live1_guest1'), {
+    ...pending('live1', 'guest1'),
+    status: 'approved',
+    decidedAt: new Date(),
+    passId: 'pass_live',
+  });
+  await assertFails(approval.commit());
+
+  await assertSucceeds(
+    updateDoc(doc(hostDb, 'registrations/reg_live1_guest2'), {
+      status: 'declined',
+      decidedAt: new Date(),
+    }),
+  );
 });

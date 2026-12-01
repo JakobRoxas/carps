@@ -35,6 +35,8 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     String? coverAsset,
     int? capacity,
     bool featuredOnProfile = false,
+    Iterable<String> coHostInviteeIds = const [],
+    Iterable<String> guestInviteeIds = const [],
   }) {
     final actor = requireUser(actorId);
     if (!actor.hostingEnabled) {
@@ -43,6 +45,14 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     final error = validateEventDraft(
         title: title, venue: venue, start: start, end: end);
     if (error != null) throw RuleViolation(error);
+    // Validate every invitation before anything is written (no partial save).
+    final inviteProblem = invitationProblem(
+      actorId: actorId,
+      hostId: actorId,
+      coHostInviteeIds: coHostInviteeIds,
+      guestInviteeIds: guestInviteeIds,
+    );
+    if (inviteProblem != null) throw RuleViolation(inviteProblem);
     final event = CarpsEvent(
       id: repo.nextId('ev'),
       hostId: actorId,
@@ -59,7 +69,58 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
       featuredOnProfile: featuredOnProfile,
     );
     repo.saveEvent(event);
-    return event;
+    _sendInvitations(actorId, event,
+        coHostInviteeIds: coHostInviteeIds, guestInviteeIds: guestInviteeIds);
+    return repo.event(event.id) ?? event;
+  }
+
+  /// Why the given batch of co-host / guest invitations cannot be sent, or
+  /// null. Already-invited people are fine: they are skipped, not re-invited.
+  String? invitationProblem({
+    required String actorId,
+    required String hostId,
+    CarpsEvent? event,
+    Iterable<String> coHostInviteeIds = const [],
+    Iterable<String> guestInviteeIds = const [],
+  }) {
+    bool onTeam(String id) =>
+        id == hostId || (event?.isHostingTeam(id) ?? false);
+    final newCoHosts = coHostInviteeIds.where((id) =>
+        !onTeam(id) &&
+        (event == null || coHostInvitation(event.id, id) == null));
+    if (newCoHosts.isNotEmpty && actorId != hostId) {
+      return 'Only the builder can invite co-hosts.';
+    }
+    for (final id in newCoHosts) {
+      final invitee = repo.user(id);
+      if (invitee == null) return 'Account not found.';
+      if (!invitee.hostingEnabled) return 'Co-hosts need hosting tools enabled.';
+    }
+    for (final id in guestInviteeIds) {
+      if (repo.user(id) == null) return 'Account not found.';
+      if (onTeam(id)) return 'Hosts do not need a guest invitation.';
+    }
+    return null;
+  }
+
+  /// Sends only the invitations that do not exist yet. Call after
+  /// [invitationProblem] returned null.
+  void _sendInvitations(
+    String actorId,
+    CarpsEvent event, {
+    Iterable<String> coHostInviteeIds = const [],
+    Iterable<String> guestInviteeIds = const [],
+  }) {
+    for (final id in coHostInviteeIds.toSet()) {
+      if (event.isHostingTeam(id) || coHostInvitation(event.id, id) != null) {
+        continue;
+      }
+      inviteCoHost(actorId, event.id, id);
+    }
+    for (final id in guestInviteeIds.toSet()) {
+      if (guestInvitation(event.id, id) != null) continue;
+      inviteGuest(actorId, event.id, id);
+    }
   }
 
   CarpsEvent updateEvent({
@@ -76,14 +137,41 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     String? coverAsset,
     int? capacity,
     required bool featuredOnProfile,
+    Iterable<String> coHostInviteeIds = const [],
+    Iterable<String> guestInviteeIds = const [],
   }) {
     final event = requireEvent(eventId);
     _requireHostingTeam(actorId, event);
+    final blocker = editBlocker(event);
+    if (blocker != null) throw RuleViolation(blocker);
+    final started = !now.isBefore(event.start);
+    if (started && visibility != event.visibility) {
+      // Flipping visibility after start would expose (or hide) social content
+      // that attendees shared under the original audience.
+      throw const RuleViolation(
+          "Visibility can't change once the event has started.");
+    }
+    if (started && start != event.start) {
+      throw const RuleViolation(
+          "The start time can't change once the event has started.");
+    }
     final error = validateEventDraft(
         title: title, venue: venue, start: start, end: end, isNew: false);
     if (error != null) throw RuleViolation(error);
+    // Featuring is a builder-only choice; a co-host's form cannot change it.
+    final featured =
+        actorId == event.hostId ? featuredOnProfile : event.featuredOnProfile;
+    // Validate every invitation before anything is written (no partial save).
+    final inviteProblem = invitationProblem(
+      actorId: actorId,
+      hostId: event.hostId,
+      event: event,
+      coHostInviteeIds: coHostInviteeIds,
+      guestInviteeIds: guestInviteeIds,
+    );
+    if (inviteProblem != null) throw RuleViolation(inviteProblem);
     final venueChanged = venue.trim() != event.venue;
-    var updated = event.copyWith(
+    final updated = event.copyWith(
       title: title.trim(),
       description: description.trim(),
       topic: topic,
@@ -94,7 +182,7 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
       visibility: visibility,
       coverAsset: coverAsset,
       capacity: capacity,
-      featuredOnProfile: featuredOnProfile,
+      featuredOnProfile: featured,
     );
     repo.saveEvent(updated);
     if (venueChanged) {
@@ -102,8 +190,23 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
       postNotice(actorId, eventId, 'Venue changed to ${venue.trim()}.',
           isVenueChange: true);
     }
+    _sendInvitations(actorId, repo.event(eventId)!,
+        coHostInviteeIds: coHostInviteeIds, guestInviteeIds: guestInviteeIds);
     return repo.event(eventId)!;
   }
+
+  /// Why the listing can no longer be edited, or null.
+  String? editBlocker(CarpsEvent event) {
+    if (event.isCancelled) return "Cancelled events can't be edited.";
+    if (event.isEnded(now)) {
+      return "This event has ended. Past listings can't be edited.";
+    }
+    return null;
+  }
+
+  /// Whether the visibility control is still editable (only before start).
+  bool canChangeVisibility(CarpsEvent event) =>
+      editBlocker(event) == null && now.isBefore(event.start);
 
   void setFeatured(String actorId, String eventId, bool featured) {
     final event = requireEvent(eventId);

@@ -34,6 +34,11 @@ class RegistrationController {
   void decide(String actorId, String registrationId,
           {required bool approve}) =>
       _service.decide(actorId, registrationId, approve: approve);
+  bool canApprove(CarpsEvent event) => _service.canApprove(event);
+  String? selfCheckInBlocker(String userId, CarpsEvent event) =>
+      _service.selfCheckInBlocker(userId, event);
+  Attendance markSelfPresent(String userId, String eventId) =>
+      _service.markSelfPresent(userId, eventId);
   void withdraw(String userId, String registrationId) =>
       _service.withdraw(userId, registrationId);
   bool scannerOpen(CarpsEvent event) => _service.scannerOpen(event);

@@ -16,6 +16,10 @@ class ProfileController {
   int followerCount(String builderId) => _service.followerCount(builderId);
   int attendedCount(String userId) => _service.attendedCount(userId);
   int hostedCount(String userId) => _service.hostedCount(userId);
+  int attendedCountFor(String? viewerId, String userId) =>
+      _service.attendedCountFor(viewerId, userId);
+  int hostedCountFor(String? viewerId, String userId) =>
+      _service.hostedCountFor(viewerId, userId);
   int activeRegistrationCount(String userId) => _data.registrations
       .where((r) => r.userId == userId && r.isActive)
       .where((r) => !(_data.eventById(r.eventId)?.isEnded(_service.now) ?? true))

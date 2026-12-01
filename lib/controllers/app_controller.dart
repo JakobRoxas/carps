@@ -137,10 +137,16 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Leaves the signed-in screens first, then signs out of Firebase and clears
+  /// the cached data. Doing it in that order means no screen is ever built
+  /// with a signed-in id whose profile has already been cleared.
+  ///
+  /// Always ends signed out. Throws a [RuleViolation] afterwards if some
+  /// recent changes may not have reached the server.
   Future<void> signOut() async {
-    await auth.signOut();
     _currentUserId = null;
     notifyListeners();
+    await auth.signOut();
   }
 
   /// Simulated network lookup used by screens that need a loading and a

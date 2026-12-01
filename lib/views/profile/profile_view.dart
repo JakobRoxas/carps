@@ -65,354 +65,344 @@ class _ProfileViewState extends State<ProfileView> {
     final tabName = tabLabels[tab];
     final standalone = widget.userId != null;
 
-    final content = ListView(
-      padding: EdgeInsets.zero,
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    final content = SheetScroll(
+      maxWidth: 760,
+      header: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              CarpsAvatar(
-                                user: user,
-                                size: 92,
-                                borderRadius: BorderRadius.circular(24),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        user.displayName,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .headlineMedium,
-                                      ),
-                                    ),
-                                    if (isBuilder) ...[
-                                      const SizedBox(width: 4),
-                                      Icon(
-                                        CarpsIcons.sealCheckFill,
-                                        color: c.accentFill,
-                                        size: 20,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                if (isBuilder)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 2),
-                                    child: TintPill(
-                                      rating.average == null
-                                          ? 'Community Builder'
-                                          : '${rating.average!.toStringAsFixed(1)} ★ Community Builder',
-                                      icon: CarpsIcons.starFill,
-                                    ),
-                                  ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${user.handle}${isBuilder ? ' · ${user.builderName}' : ''}',
-                                  style: TextStyle(
-                                    color: c.textSecondary,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                if (user.area != null && user.area!.isNotEmpty)
-                                  Row(
-                                    children: [
-                                      Icon(
-                                        CarpsIcons.mapPin,
-                                        size: 13,
-                                        color: c.accentFill,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        user.area!,
-                                        style: TextStyle(
-                                          color: c.textSecondary,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      CarpsAvatar(
+                        user: user,
+                        size: 92,
+                        borderRadius: BorderRadius.circular(24),
                       ),
-                      if (user.bio.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          user.bio,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                      ],
-                      const SizedBox(height: 16),
-                      SurfaceCard(
-                        color: c.muted,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        child: Row(
-                          children: [
-                            _stat(
-                              context,
-                              '${svc.attendedCount(user.id)}',
-                              'Attended',
-                            ),
-                            _stat(
-                              context,
-                              '${svc.hostedCount(user.id)}',
-                              'Hosted',
-                              accent: true,
-                            ),
-                            _stat(
-                              context,
-                              '${svc.followerCount(user.id)}',
-                              'Followers',
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (isOwner)
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              _pill(
-                                context,
-                                CarpsIcons.pencilSimple,
-                                'Edit profile',
-                                () => context.push('/edit-profile'),
-                              ),
-                              _pill(
-                                context,
-                                CarpsIcons.calendarCheck,
-                                'My RSVPs',
-                                () => context.push('/rsvps'),
-                                badge: rsvpCount > 0 ? '$rsvpCount' : null,
-                              ),
-                              _pill(
-                                context,
-                                CarpsIcons.clockCounterClockwise,
-                                'Attendance history',
-                                () => context.push('/history'),
-                              ),
-                              _pill(
-                                context,
-                                CarpsIcons.usersThree,
-                                'Followed builders',
-                                () => context.push('/followed'),
-                              ),
-                              if (!isBuilder)
-                                _pill(
-                                  context,
-                                  CarpsIcons.lightning,
-                                  'Enable hosting',
-                                  () => context.push('/builder-setup'),
-                                ),
-                            ],
-                          ),
-                        )
-                      else if (isBuilder)
+                    ],
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                         Row(
                           children: [
-                            Expanded(
-                              child: CarpsButton(
-                                label: me.followingIds.contains(user.id)
-                                    ? 'Following'
-                                    : 'Follow',
-                                icon: me.followingIds.contains(user.id)
-                                    ? CarpsIcons.check
-                                    : CarpsIcons.userPlus,
-                                kind: me.followingIds.contains(user.id)
-                                    ? CarpsButtonKind.muted
-                                    : CarpsButtonKind.inverse,
-                                height: 44,
-                                onPressed: () => runAction(
-                                  context,
-                                  () => svc.toggleFollow(me.id, user.id),
-                                ),
+                            Flexible(
+                              child: Text(
+                                user.displayName,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium,
                               ),
                             ),
+                            if (isBuilder) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                CarpsIcons.sealCheckFill,
+                                color: c.accentFill,
+                                size: 20,
+                              ),
+                            ],
                           ],
                         ),
-                      if (!isOwner && isBuilder)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            'Following keeps you updated on new sessions. It never reserves a spot.',
-                            style: Theme.of(context).textTheme.bodySmall,
+                        if (isBuilder)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: TintPill(
+                              rating.average == null
+                                  ? 'Community Builder'
+                                  : '${rating.average!.toStringAsFixed(1)} ★ Community Builder',
+                              icon: CarpsIcons.starFill,
+                            ),
+                          ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${user.handle}${isBuilder ? ' · ${user.builderName}' : ''}',
+                          style: TextStyle(
+                            color: c.textSecondary,
+                            fontSize: 13,
                           ),
                         ),
-                      if (isOwner) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: c.accentTint,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Row(
+                        if (user.area != null && user.area!.isNotEmpty)
+                          Row(
                             children: [
                               Icon(
-                                CarpsIcons.eye,
-                                size: 18,
-                                color: c.accentText,
+                                CarpsIcons.mapPin,
+                                size: 13,
+                                color: c.accentFill,
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text.rich(
-                                  TextSpan(
-                                    children: [
-                                      const TextSpan(text: 'Viewing as '),
-                                      TextSpan(
-                                        text: _visitorPreview
-                                            ? 'Signed-out visitor'
-                                            : 'Owner',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                              const SizedBox(width: 4),
+                              Text(
+                                user.area!,
+                                style: TextStyle(
+                                  color: c.textSecondary,
+                                  fontSize: 13,
                                 ),
                               ),
-                              TextButton(
-                                onPressed: () => setState(
-                                  () => _visitorPreview = !_visitorPreview,
-                                ),
-                                child: Text(
-                                  _visitorPreview
-                                      ? 'Back to owner'
-                                      : 'Switch to visitor',
-                                  style: TextStyle(
-                                    color: c.accentText,
-                                    decoration: TextDecoration.underline,
-                                    decorationColor: c.accentText,
-                                  ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (user.bio.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  user.bio,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+              ],
+              const SizedBox(height: 16),
+              SurfaceCard(
+                color: c.muted,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Row(
+                  children: [
+                    _stat(
+                      context,
+                      '${svc.attendedCountFor(viewerId, user.id)}',
+                      'Attended',
+                    ),
+                    _stat(
+                      context,
+                      '${svc.hostedCountFor(viewerId, user.id)}',
+                      'Hosted',
+                      accent: true,
+                    ),
+                    _stat(
+                      context,
+                      '${svc.followerCount(user.id)}',
+                      'Followers',
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (isOwner)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _pill(
+                        context,
+                        CarpsIcons.pencilSimple,
+                        'Edit profile',
+                        () => context.push('/edit-profile'),
+                      ),
+                      _pill(
+                        context,
+                        CarpsIcons.calendarCheck,
+                        'My RSVPs',
+                        () => context.push('/rsvps'),
+                        badge: rsvpCount > 0 ? '$rsvpCount' : null,
+                      ),
+                      _pill(
+                        context,
+                        CarpsIcons.clockCounterClockwise,
+                        'Attendance history',
+                        () => context.push('/history'),
+                      ),
+                      _pill(
+                        context,
+                        CarpsIcons.usersThree,
+                        'Followed builders',
+                        () => context.push('/followed'),
+                      ),
+                      if (!isBuilder)
+                        _pill(
+                          context,
+                          CarpsIcons.lightning,
+                          'Enable hosting',
+                          () => context.push('/builder-setup'),
+                        ),
+                    ],
+                  ),
+                )
+              else if (isBuilder)
+                Row(
+                  children: [
+                    Expanded(
+                      child: CarpsButton(
+                        label: me.followingIds.contains(user.id)
+                            ? 'Following'
+                            : 'Follow',
+                        icon: me.followingIds.contains(user.id)
+                            ? CarpsIcons.check
+                            : CarpsIcons.userPlus,
+                        kind: me.followingIds.contains(user.id)
+                            ? CarpsButtonKind.muted
+                            : CarpsButtonKind.inverse,
+                        height: 44,
+                        onPressed: () => runAction(
+                          context,
+                          () => svc.toggleFollow(me.id, user.id),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              if (!isOwner && isBuilder)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Following keeps you updated on new sessions. It never reserves a spot.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              if (isOwner) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.accentTint,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        CarpsIcons.eye,
+                        size: 18,
+                        color: c.accentText,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              const TextSpan(text: 'Viewing as '),
+                              TextSpan(
+                                text: _visitorPreview
+                                    ? 'Signed-out visitor'
+                                    : 'Owner',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ],
+                      ),
+                      TextButton(
+                        onPressed: () => setState(
+                          () => _visitorPreview = !_visitorPreview,
+                        ),
+                        child: Text(
+                          _visitorPreview
+                              ? 'Back to owner'
+                              : 'Switch to visitor',
+                          style: TextStyle(
+                            color: c.accentText,
+                            decoration: TextDecoration.underline,
+                            decorationColor: c.accentText,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
-                DarkSheet(
-                  fill: true,
-                  child: Builder(
-                    builder: (context) {
-                      final d = context.carps;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          SegmentedTabs(
-                            labels: tabLabels,
-                            selected: tab,
-                            onChanged: (i) => setState(() => _tab = i),
-                          ),
-                          const SizedBox(height: 20),
-                          if (tabName == 'Events')
-                            ..._eventsTab(
-                              context,
-                              events,
-                              isOwner && !_visitorPreview,
-                            )
-                          else if (tabName == 'Posts')
-                            ..._postList(
-                              context,
-                              posts,
-                              isOwner
-                                  ? 'No posts yet. After a host checks you in and the session ends, share what it was like.'
-                                  : 'No posts to show.',
-                            )
-                          else
-                            ..._postList(
-                              context,
-                              tagged,
-                              'No tagged posts to show. Posts from private sessions only appear for people who attended them.',
-                            ),
-                          const SizedBox(height: 16),
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: d.inverseRaised,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 18,
-                                  backgroundColor: d.accentTint,
-                                  child: Icon(
-                                    CarpsIcons.eye,
-                                    size: 18,
-                                    color: d.accentOnInverse,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      CaptionLabel(
-                                        isOwner
-                                            ? 'Profile visibility'
-                                            : 'Visitor view',
-                                        color: d.accentOnInverse,
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        isOwner
-                                            ? (_visitorPreview
-                                                  ? 'Showing only what a public visitor can see. Private events and posts stay hidden.'
-                                                  : 'Switch to visitor view to check what other people can see.')
-                                            : 'Private events and posts are hidden unless you have access.',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: d.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
               ],
-            ),
+            ],
           ),
         ),
       ],
+      sheet: DarkSheet(
+        maxContentWidth: 760,
+        child: Builder(
+          builder: (context) {
+            final d = context.carps;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedTabs(
+                  labels: tabLabels,
+                  selected: tab,
+                  onChanged: (i) => setState(() => _tab = i),
+                ),
+                const SizedBox(height: 20),
+                if (tabName == 'Events')
+                  ..._eventsTab(
+                    context,
+                    events,
+                    isOwner && !_visitorPreview,
+                  )
+                else if (tabName == 'Posts')
+                  ..._postList(
+                    context,
+                    posts,
+                    isOwner
+                        ? 'No posts yet. After a host checks you in and the session ends, share what it was like.'
+                        : 'No posts to show.',
+                  )
+                else
+                  ..._postList(
+                    context,
+                    tagged,
+                    'No tagged posts to show. Posts from private sessions only appear for people who attended them.',
+                  ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: d.inverseRaised,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 18,
+                        backgroundColor: d.accentTint,
+                        child: Icon(
+                          CarpsIcons.eye,
+                          size: 18,
+                          color: d.accentOnInverse,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment:
+                              CrossAxisAlignment.start,
+                          children: [
+                            CaptionLabel(
+                              isOwner
+                                  ? 'Profile visibility'
+                                  : 'Visitor view',
+                              color: d.accentOnInverse,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              isOwner
+                                  ? (_visitorPreview
+                                        ? 'Showing only what a public visitor can see. Private events and posts stay hidden.'
+                                        : 'Switch to visitor view to check what other people can see.')
+                                  : 'Private events and posts are hidden unless you have access.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: d.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
 
     if (standalone) {

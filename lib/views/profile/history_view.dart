@@ -44,85 +44,75 @@ class _HistoryViewState extends State<HistoryView> {
         child: Column(children: [
           BackHeader(title: 'Attendance history'),
           Expanded(
-            child: ListView(
-              padding: EdgeInsets.zero,
-              children: [
-                Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 720),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Attendance History',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineLarge),
-                              Text('Your verified check-ins and past sessions',
-                                  style: TextStyle(color: c.textSecondary)),
-                              const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 6),
-                                decoration: BoxDecoration(
-                                    color: c.muted,
-                                    borderRadius: BorderRadius.circular(999)),
-                                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                  Container(
-                                      width: 6,
-                                      height: 6,
-                                      decoration: BoxDecoration(
-                                          color: c.accentFill,
-                                          shape: BoxShape.circle)),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                      '${app.profiles.attendedCount(app.me!.id)} events attended',
-                                      style: const TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w500)),
-                                ]),
-                              ),
-                            ],
-                          ),
-                        ),
-                        DarkSheet(
-                          fill: true,
-                          child: FutureBuilder<List<HistoryEntry>>(
-                            future: _future,
-                            builder: (context, snap) {
-                              if (snap.connectionState != ConnectionState.done) {
-                                return const LoadingBlock();
-                              }
-                              if (snap.hasError) {
-                                return ErrorState(
-                                  message:
-                                      'We couldn\'t load your attendance history. This is not the same as having no history.',
-                                  onRetry: () => setState(_load),
-                                );
-                              }
-                              final list = entries ?? snap.data!;
-                              if (list.isEmpty) {
-                                return const EmptyState(
-                                  title: 'No attended events yet',
-                                  message:
-                                      'Once a host checks you in, the event shows up here.',
-                                );
-                              }
-                              return Column(children: [
-                                for (final e in list) _HistoryRow(entry: e),
-                              ]);
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
+            child: SheetScroll(
+              maxWidth: 720,
+              header: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Attendance History',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineLarge),
+                      Text('Your verified check-ins and past sessions',
+                          style: TextStyle(color: c.textSecondary)),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                            color: c.muted,
+                            borderRadius: BorderRadius.circular(999)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                  color: c.accentFill,
+                                  shape: BoxShape.circle)),
+                          const SizedBox(width: 8),
+                          Text(
+                              '${app.profiles.attendedCount(app.me!.id)} events attended',
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500)),
+                        ]),
+                      ),
+                    ],
                   ),
                 ),
               ],
+              sheet: DarkSheet(
+                maxContentWidth: 720,
+                child: FutureBuilder<List<HistoryEntry>>(
+                  future: _future,
+                  builder: (context, snap) {
+                    if (snap.connectionState != ConnectionState.done) {
+                      return const LoadingBlock();
+                    }
+                    if (snap.hasError) {
+                      return ErrorState(
+                        message:
+                            'We couldn\'t load your attendance history. This is not the same as having no history.',
+                        onRetry: () => setState(_load),
+                      );
+                    }
+                    final list = entries ?? snap.data!;
+                    if (list.isEmpty) {
+                      return const EmptyState(
+                        title: 'No attended events yet',
+                        message:
+                            'Once a host checks you in, the event shows up here.',
+                      );
+                    }
+                    return Column(children: [
+                      for (final e in list) _HistoryRow(entry: e),
+                    ]);
+                  },
+                ),
+              ),
             ),
           ),
         ]),

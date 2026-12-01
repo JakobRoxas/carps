@@ -48,8 +48,7 @@ class _SearchViewState extends State<SearchView> {
       case _DateFilter.today:
         return (today, today.add(const Duration(days: 1)));
       case _DateFilter.weekend:
-        final sat = today.add(Duration(days: (6 - now.weekday) % 7));
-        return (sat, sat.add(const Duration(days: 2)));
+        return weekendRange(now);
       case _DateFilter.pick:
         if (_picked == null) return (null, null);
         return (_picked, _picked!.add(const Duration(days: 1)));
@@ -526,4 +525,16 @@ class _SearchViewState extends State<SearchView> {
       ),
     );
   }
+}
+
+/// "This weekend" as [start, end): on Sunday it is the rest of today;
+/// otherwise the coming Saturday and Sunday (on Saturday, from today).
+@visibleForTesting
+(DateTime, DateTime) weekendRange(DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  if (now.weekday == DateTime.sunday) {
+    return (today, today.add(const Duration(days: 1)));
+  }
+  final saturday = today.add(Duration(days: DateTime.saturday - now.weekday));
+  return (saturday, saturday.add(const Duration(days: 2)));
 }

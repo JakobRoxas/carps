@@ -373,13 +373,13 @@ class _SettingsViewState extends State<SettingsView> {
                         final router = GoRouter.of(context);
                         try {
                           await app.signOut();
-                          if (mounted) router.go('/login');
                         } on RuleViolation catch (error) {
-                          if (mounted) {
-                            messenger.showSnackBar(
-                                SnackBar(content: Text(error.message)));
-                          }
+                          // Signed out either way; this page is already gone,
+                          // so report through the app-wide messenger.
+                          messenger.showSnackBar(
+                              SnackBar(content: Text(error.message)));
                         }
+                        router.go('/login');
                       },
                     ),
                     const SizedBox(height: 16),

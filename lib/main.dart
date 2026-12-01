@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'controllers/app_controller.dart';
 import 'core/theme/carps_theme.dart';
+import 'core/widgets/carps_widgets.dart';
 import 'firebase/firebase_runtime.dart';
 import 'repositories/firebase_carps_repository.dart';
 import 'repositories/mock_carps_repository.dart';
@@ -38,6 +39,9 @@ Future<void> main() async {
     return;
   }
 
+  // Show the brand while Firebase starts and the saved session is restored,
+  // instead of a blank page.
+  runApp(const _BootSplash());
   final firebaseApp = await Firebase.initializeApp(
     options: options,
     name: FirebaseRuntime.useEmulators ? 'carps-emulator' : null,
@@ -49,7 +53,11 @@ Future<void> main() async {
     firestore.useFirestoreEmulator('localhost', 8080);
   }
   final repo = FirebaseCarpsRepository(firestore: firestore);
-  final authGateway = FirebaseAuthGateway(auth: auth, repository: repo);
+  final authGateway = FirebaseAuthGateway(
+    auth: auth,
+    repository: repo,
+    preferences: preferences,
+  );
   final restoredUserId = (await authGateway.restoreSession())?.id;
   final controller = AppController(
     repo,
@@ -60,6 +68,25 @@ Future<void> main() async {
     preferences: preferences,
   );
   runApp(CarpsApp(controller: controller, showDemo: false));
+}
+
+/// Deliberately not a MaterialApp: an app with its own Navigator reports "/"
+/// to the browser and would wipe a deep link (e.g. a shared event URL)
+/// before the real router reads it.
+class _BootSplash extends StatelessWidget {
+  const _BootSplash();
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.ltr,
+    child: Theme(
+      data: carpsLightTheme,
+      child: ColoredBox(
+        color: carpsLightTheme.scaffoldBackgroundColor,
+        child: const Center(child: CarpsWordmark(size: 40)),
+      ),
+    ),
+  );
 }
 
 class FirebaseSetupRequiredApp extends StatelessWidget {

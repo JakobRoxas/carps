@@ -627,9 +627,9 @@ class _ProfileStepState extends State<_ProfileStep> {
           Expanded(
             child: Form(
               key: _form,
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
+              child: SheetScroll(
+                maxWidth: 520,
+                header: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                     child: Column(
@@ -676,127 +676,127 @@ class _ProfileStepState extends State<_ProfileStep> {
                       ],
                     ),
                   ),
-                  DarkSheet(
-                    padding: const EdgeInsets.fromLTRB(16, 24, 16, 40),
-                    child: Builder(builder: (context) {
-                      final d = context.carps;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text('Profile Details',
-                              style: Theme.of(context).textTheme.titleLarge),
-                          Text('How other CARPS members recognize you',
-                              style: TextStyle(
-                                  fontSize: 12, color: d.textSecondary)),
-                          const SizedBox(height: 20),
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                                color: d.inverseRaised,
-                                borderRadius: BorderRadius.circular(12)),
-                            child: Row(children: [
-                              CarpsAvatar(
-                                user: me.copyWith(displayName: _name.text),
-                                size: 64,
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Text('Your initials appear on your profile.',
-                                    style: TextStyle(color: d.textSecondary)),
-                              ),
-                            ]),
-                          ),
-                          const SizedBox(height: 16),
-                          FieldLabel('Username',
-                              trailing: _username.text.isEmpty
-                                  ? null
-                                  : Row(mainAxisSize: MainAxisSize.min, children: [
-                                      Icon(
-                                          usernameProblem == null
-                                              ? CarpsIcons.checkCircleFill
-                                              : CarpsIcons.warningCircle,
-                                          size: 12,
-                                          color: usernameProblem == null
-                                              ? d.success
-                                              : d.error),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                          usernameProblem == null
-                                              ? 'Username available'
-                                              : 'Not available',
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              color: usernameProblem == null
-                                                  ? d.success
-                                                  : d.error)),
-                                    ])),
-                          TextFormField(
-                            controller: _username,
-                            decoration: const InputDecoration(
-                                prefixText: '@', hintText: 'anareyes'),
-                            validator: (v) =>
-                                svc.usernameProblem(v ?? '', ownerId: me.id),
-                          ),
-                          const SizedBox(height: 16),
-                          const FieldLabel('Display name'),
-                          TextFormField(
-                            controller: _name,
-                            textCapitalization: TextCapitalization.words,
-                            decoration:
-                                const InputDecoration(hintText: 'Ana Reyes'),
-                            validator: (v) => (v ?? '').trim().length < 2
-                                ? 'Enter the name people will see.'
-                                : null,
-                          ),
-                          const SizedBox(height: 16),
-                          FieldLabel('Area / City',
-                              trailing: Text('Optional',
-                                  style: TextStyle(
-                                      fontSize: 11, color: d.textSecondary))),
-                          AreaField(controller: _area),
-                          const SizedBox(height: 16),
-                          FieldLabel('Short bio',
-                              trailing: Text('${_bio.text.length}/120',
-                                  style: TextStyle(
-                                      fontSize: 11, color: d.textSecondary))),
-                          TextFormField(
-                            controller: _bio,
-                            maxLines: 3,
-                            maxLength: 120,
-                            buildCounter: (_,
-                                    {required currentLength,
-                                    required isFocused,
-                                    maxLength}) =>
-                                null,
-                            decoration: const InputDecoration(
-                                hintText: 'Always game for pickleball and coffee.'),
-                          ),
-                          const SizedBox(height: 16),
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                                color: d.inverseRaised.withValues(alpha: 0.8),
-                                borderRadius: BorderRadius.circular(12)),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(CarpsIcons.shieldCheck,
-                                    color: d.accentOnInverse, size: 20),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                      'Your exact location stays hidden. Others only see your preferred area and interests.',
-                                      style: TextStyle(
-                                          fontSize: 12, color: d.textSecondary)),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      );
-                    }),
-                  ),
                 ],
+                sheet: DarkSheet(
+                  padding: const EdgeInsets.fromLTRB(16, 24, 16, 40),
+                  child: Builder(builder: (context) {
+                    final d = context.carps;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('Profile Details',
+                            style: Theme.of(context).textTheme.titleLarge),
+                        Text('How other CARPS members recognize you',
+                            style: TextStyle(
+                                fontSize: 12, color: d.textSecondary)),
+                        const SizedBox(height: 20),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                              color: d.inverseRaised,
+                              borderRadius: BorderRadius.circular(12)),
+                          child: Row(children: [
+                            CarpsAvatar(
+                              user: me.copyWith(displayName: _name.text),
+                              size: 64,
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Text('Your initials appear on your profile.',
+                                  style: TextStyle(color: d.textSecondary)),
+                            ),
+                          ]),
+                        ),
+                        const SizedBox(height: 16),
+                        FieldLabel('Username',
+                            trailing: _username.text.isEmpty
+                                ? null
+                                : Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Icon(
+                                        usernameProblem == null
+                                            ? CarpsIcons.checkCircleFill
+                                            : CarpsIcons.warningCircle,
+                                        size: 12,
+                                        color: usernameProblem == null
+                                            ? d.success
+                                            : d.error),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                        usernameProblem == null
+                                            ? 'Username available'
+                                            : 'Not available',
+                                        style: TextStyle(
+                                            fontSize: 11,
+                                            color: usernameProblem == null
+                                                ? d.success
+                                                : d.error)),
+                                  ])),
+                        TextFormField(
+                          controller: _username,
+                          decoration: const InputDecoration(
+                              prefixText: '@', hintText: 'anareyes'),
+                          validator: (v) =>
+                              svc.usernameProblem(v ?? '', ownerId: me.id),
+                        ),
+                        const SizedBox(height: 16),
+                        const FieldLabel('Display name'),
+                        TextFormField(
+                          controller: _name,
+                          textCapitalization: TextCapitalization.words,
+                          decoration:
+                              const InputDecoration(hintText: 'Ana Reyes'),
+                          validator: (v) => (v ?? '').trim().length < 2
+                              ? 'Enter the name people will see.'
+                              : null,
+                        ),
+                        const SizedBox(height: 16),
+                        FieldLabel('Area / City',
+                            trailing: Text('Optional',
+                                style: TextStyle(
+                                    fontSize: 11, color: d.textSecondary))),
+                        AreaField(controller: _area),
+                        const SizedBox(height: 16),
+                        FieldLabel('Short bio',
+                            trailing: Text('${_bio.text.length}/120',
+                                style: TextStyle(
+                                    fontSize: 11, color: d.textSecondary))),
+                        TextFormField(
+                          controller: _bio,
+                          maxLines: 3,
+                          maxLength: 120,
+                          buildCounter: (_,
+                                  {required currentLength,
+                                  required isFocused,
+                                  maxLength}) =>
+                              null,
+                          decoration: const InputDecoration(
+                              hintText: 'Always game for pickleball and coffee.'),
+                        ),
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                              color: d.inverseRaised.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(12)),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(CarpsIcons.shieldCheck,
+                                  color: d.accentOnInverse, size: 20),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                    'Your exact location stays hidden. Others only see your preferred area and interests.',
+                                    style: TextStyle(
+                                        fontSize: 12, color: d.textSecondary)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  }),
+                ),
               ),
             ),
           ),

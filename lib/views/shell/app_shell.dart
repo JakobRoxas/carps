@@ -39,6 +39,11 @@ class AppShell extends StatelessWidget {
       return Scaffold(
         body: body,
         bottomNavigationBar: _BottomNav(location: location),
+        // The raised ＋ is the Scaffold's floating button so all of it is
+        // tappable; drawn inside the bar, the part above the bar's top edge
+        // ignored taps.
+        floatingActionButton: const _CreateButton(),
+        floatingActionButtonLocation: const _RaisedCreateLocation(),
       );
     }
     return Scaffold(
@@ -111,53 +116,66 @@ class _BottomNav extends StatelessWidget {
             item(_tabs[0]),
             item(_tabs[1]),
             Expanded(
-              // The ＋ is raised above the bar without growing its height.
-              child: Stack(
-                clipBehavior: Clip.none,
+              // The raised ＋ itself is [_CreateButton], placed over this slot.
+              child: Align(
                 alignment: Alignment.bottomCenter,
-                children: [
-                  Positioned(
-                    top: -22,
-                    child: Semantics(
-                      button: true,
-                      label: 'Create event',
-                      child: Tooltip(
-                        message: 'Create event',
-                        child: Material(
-                          color: c.accentFill,
-                          shape: CircleBorder(
-                              side: BorderSide(color: c.canvas, width: 4)),
-                          elevation: 4,
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () => context.push('/create'),
-                            child: SizedBox(
-                              width: 60,
-                              height: 60,
-                              child: Icon(CarpsIcons.plusBold,
-                                  size: 28, color: c.onAccent),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ExcludeSemantics(
+                    child: Text('Create',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: c.textSecondary)),
                   ),
-                  Positioned(
-                    bottom: 12,
-                    child: ExcludeSemantics(
-                      child: Text('Create',
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: c.textSecondary)),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
             item(_tabs[2]),
             item(_tabs[3]),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Centres the ＋ over the bar's middle slot, raised 22 px above its top edge.
+class _RaisedCreateLocation extends FloatingActionButtonLocation {
+  const _RaisedCreateLocation();
+
+  @override
+  Offset getOffset(ScaffoldPrelayoutGeometry geometry) => Offset(
+        (geometry.scaffoldSize.width - geometry.floatingActionButtonSize.width) /
+            2,
+        geometry.contentBottom - 22,
+      );
+}
+
+class _CreateButton extends StatelessWidget {
+  const _CreateButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.carps;
+    return Semantics(
+      button: true,
+      label: 'Create event',
+      child: Tooltip(
+        message: 'Create event',
+        child: Material(
+          color: c.accentFill,
+          shape: CircleBorder(side: BorderSide(color: c.canvas, width: 4)),
+          elevation: 4,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () => context.push('/create'),
+            child: SizedBox(
+              width: 60,
+              height: 60,
+              child: Icon(CarpsIcons.plusBold, size: 28, color: c.onAccent),
+            ),
+          ),
         ),
       ),
     );

@@ -79,6 +79,11 @@ class EventController {
   void decide(String actorId, String registrationId,
           {required bool approve}) =>
       _registrations.decide(actorId, registrationId, approve: approve);
+  bool canApprove(CarpsEvent event) => _registrations.canApprove(event);
+  String? selfCheckInBlocker(String userId, CarpsEvent event) =>
+      _registrations.selfCheckInBlocker(userId, event);
+  Attendance markSelfPresent(String userId, String eventId) =>
+      _registrations.markSelfPresent(userId, eventId);
   bool hasAttended(String eventId, String userId) =>
       _registrations.hasAttended(eventId, userId);
   String? requestBlocker(String userId, CarpsEvent event) =>
@@ -117,6 +122,8 @@ class EventController {
     String? coverAsset,
     int? capacity,
     bool featuredOnProfile = false,
+    Iterable<String> coHostInviteeIds = const [],
+    Iterable<String> guestInviteeIds = const [],
   }) =>
       _events.createEvent(
         actorId: actorId,
@@ -131,6 +138,8 @@ class EventController {
         coverAsset: coverAsset,
         capacity: capacity,
         featuredOnProfile: featuredOnProfile,
+        coHostInviteeIds: coHostInviteeIds,
+        guestInviteeIds: guestInviteeIds,
       );
 
   CarpsEvent updateEvent({
@@ -147,6 +156,8 @@ class EventController {
     String? coverAsset,
     int? capacity,
     required bool featuredOnProfile,
+    Iterable<String> coHostInviteeIds = const [],
+    Iterable<String> guestInviteeIds = const [],
   }) =>
       _events.updateEvent(
         actorId: actorId,
@@ -162,7 +173,14 @@ class EventController {
         coverAsset: coverAsset,
         capacity: capacity,
         featuredOnProfile: featuredOnProfile,
+        coHostInviteeIds: coHostInviteeIds,
+        guestInviteeIds: guestInviteeIds,
       );
+
+  /// Why the listing can no longer be edited (cancelled or ended), or null.
+  String? editBlocker(CarpsEvent event) => _events.editBlocker(event);
+  bool canChangeVisibility(CarpsEvent event) =>
+      _events.canChangeVisibility(event);
 
   void setFeatured(String actorId, String eventId, bool featured) =>
       _events.setFeatured(actorId, eventId, featured);
