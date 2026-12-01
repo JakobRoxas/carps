@@ -9,6 +9,4 @@ abstract class CarpsServiceBase {
   final Clock _clock;
 
   DateTime get now => _clock();
-
-  Duration get scanOpensBefore => const Duration(hours: 6);
 }
