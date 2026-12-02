@@ -29,6 +29,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
   /// Events whose complete registration list was loaded through the hosting
   /// team's query in the current load, so a recount from the cache is exact.
   final Set<String> _teamRegistrationEvents = {};
+  final Set<String> _pendingEventCreations = {};
 
   Future<void> _writeTail = Future<void>.value();
   final Map<String, StreamSubscription<dynamic>> _subscriptions = {};
@@ -265,6 +266,8 @@ class FirebaseCarpsRepository extends CarpsRepository {
     final desiredQueries = <String, Future<void> Function()>{};
     final teamEvents = <String>{};
     for (final event in _events.values) {
+      // Local cache visibility can precede the event's server commit.
+      if (_pendingEventCreations.contains(event.id)) continue;
       final eventId = event.id;
       final isTeam = event.isHostingTeam(userId);
       final attended = _hasAttendance(eventId, userId);
@@ -812,6 +815,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
     _stats.clear();
     _registrationNotes.clear();
     _teamRegistrationEvents.clear();
+    _pendingEventCreations.clear();
     if (notify) notifyListeners();
   }
 
@@ -947,9 +951,28 @@ class FirebaseCarpsRepository extends CarpsRepository {
   CarpsEvent? event(String id) => _events[id];
   @override
   void saveEvent(CarpsEvent value) {
+    final isCreation = !_events.containsKey(value.id);
     _events[value.id] = value;
+    if (isCreation) _pendingEventCreations.add(value.id);
     notifyListeners();
-    _write('events', value.id, _codec.encodeEvent(value));
+    final generation = _loadGeneration;
+    final userId = _activeUserId;
+    _enqueue(
+      () async {
+        await _firestore
+            .collection('events')
+            .doc(value.id)
+            .set(_codec.encodeEvent(value));
+      },
+      operation: 'events/${value.id}',
+      onSuccess: () {
+        if (generation != _loadGeneration) return;
+        if (!_pendingEventCreations.remove(value.id)) return;
+        if (userId != null && userId == _activeUserId) {
+          _scheduleScopeSync(generation, userId);
+        }
+      },
+    );
   }
 
   @override

@@ -514,6 +514,35 @@ test('public event rosters are limited to the registrant and the hosting team', 
   );
 });
 
+test('hosting registration reads are allowed after the event reaches Firestore', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(doc(adminDb, 'profiles/host1'), profile('host1', {
+      hostingEnabled: true,
+    }));
+    await setDoc(doc(adminDb, 'registrations/reg_new1_guest1'), {
+      id: 'reg_new1_guest1',
+      eventId: 'new1',
+      userId: 'guest1',
+      status: 'pending',
+      requestedAt: new Date(),
+      decidedAt: null,
+      passId: null,
+    });
+  });
+
+  const hostDb = environment.authenticatedContext('host1').firestore();
+  const registrations = query(
+    collection(hostDb, 'registrations'),
+    where('eventId', '==', 'new1'),
+  );
+  await assertFails(getDocs(registrations));
+  await assertSucceeds(
+    setDoc(doc(hostDb, 'events/new1'), event('new1', 'host1', 'public')),
+  );
+  await assertSucceeds(getDocs(registrations));
+});
+
 test('checked-in attendees can see fellow attendees of the same event only', async () => {
   const arrival = (eventId, userId) => ({
     eventId,
