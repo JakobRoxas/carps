@@ -78,6 +78,27 @@ service cloud.firestore {
         ).data.status == 'accepted';
     }
 
+    function acceptedCoHostAfter(eventId) {
+      let access = accessPath(eventId, request.auth.uid);
+      return existsAfter(access)
+        && getAfter(access).data.invitationId is string
+        && existsAfter(
+          /databases/$(database)/documents/invitations/$(getAfter(access).data.invitationId)
+        )
+        && getAfter(
+          /databases/$(database)/documents/invitations/$(getAfter(access).data.invitationId)
+        ).data.eventId == eventId
+        && getAfter(
+          /databases/$(database)/documents/invitations/$(getAfter(access).data.invitationId)
+        ).data.inviteeId == request.auth.uid
+        && getAfter(
+          /databases/$(database)/documents/invitations/$(getAfter(access).data.invitationId)
+        ).data.kind == 'coHost'
+        && getAfter(
+          /databases/$(database)/documents/invitations/$(getAfter(access).data.invitationId)
+        ).data.status == 'accepted';
+    }
+
     function canReadEvent(eventId) {
       return hasEvent(eventId)
         && (
@@ -96,9 +117,12 @@ service cloud.firestore {
     function canReadSocial(eventId) {
       return hasEvent(eventId)
         && (
-          get(eventPath(eventId)).data.visibility == 'public'
-          || isEventTeam(eventId)
-          || hasAttendance(eventId, request.auth.uid)
+          isAdmin()
+          || (
+            get(eventPath(eventId)).data.visibility == 'public'
+            || isEventTeam(eventId)
+            || hasAttendance(eventId, request.auth.uid)
+          )
         );
     }
 
@@ -210,7 +234,7 @@ service cloud.firestore {
         && data.end is timestamp
         && data.end > data.start
         && data.visibility in ['public', 'private']
-        && data.status in ['published', 'cancelled']
+        && data.status in ['published', 'cancelled', 'removed']
         && data.notices is list
         && data.featuredOnProfile is bool
         && (
@@ -278,7 +302,7 @@ service cloud.firestore {
     }
 
     function coHostJoining(eventId) {
-      return acceptedCoHost(eventId)
+      return acceptedCoHostAfter(eventId)
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['coHostIds'])
         && request.resource.data.coHostIds.size()
@@ -546,7 +570,8 @@ service cloud.firestore {
     match /events/{eventId} {
       allow read: if signedIn()
         && (
-          resource.data.visibility == 'public'
+          isAdmin()
+          || resource.data.visibility == 'public'
           || resource.data.hostId == request.auth.uid
           || resource.data.coHostIds.hasAny([request.auth.uid])
           || exists(accessPath(eventId, request.auth.uid))
@@ -567,10 +592,21 @@ service cloud.firestore {
         && (
           (
             isEventTeam(eventId)
+            && resource.data.status != 'removed'
             && eventTeamCanChange(eventId)
             && eventChangeAllowedNow()
           )
-          || coHostJoining(eventId)
+          || (
+            resource.data.status != 'removed'
+            && coHostJoining(eventId)
+          )
+          || (
+            isAdmin()
+            && resource.data.status != 'removed'
+            && request.resource.data.status == 'removed'
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status'])
+          )
         );
       allow delete: if false;
     }
@@ -753,17 +789,34 @@ service cloud.firestore {
           || isEventTeam(resource.data.eventId)
           || hasAttendance(resource.data.eventId, request.auth.uid)
         );
-      // Either a hosting-team member scans a guest's valid pass, or a
-      // hosting-team member records their OWN presence (no pass, no
-      // registration) while the event is running.
+      // Admin corrections require an approved registration and matching pass.
       allow create: if signedIn()
         && attendanceId == (request.resource.data.eventId + '_'
           + request.resource.data.userId)
-        && request.resource.data.scannedById == request.auth.uid
-        && isEventTeam(request.resource.data.eventId)
         && (
-          validScannedAttendance(request.resource.data)
-          || validSelfAttendance(request.resource.data)
+          (
+            request.resource.data.scannedById == request.auth.uid
+            && isEventTeam(request.resource.data.eventId)
+            && (
+              validScannedAttendance(request.resource.data)
+              || validSelfAttendance(request.resource.data)
+            )
+          )
+          || (
+            isAdmin()
+            && exists(registrationPath(
+              request.resource.data.eventId,
+              request.resource.data.userId
+            ))
+            && get(registrationPath(
+              request.resource.data.eventId,
+              request.resource.data.userId
+            )).data.status == 'approved'
+            && request.resource.data.passId == get(registrationPath(
+              request.resource.data.eventId,
+              request.resource.data.userId
+            )).data.passId
+          )
         );
       allow update: if isAdmin()
         && request.resource.data.eventId == resource.data.eventId
@@ -772,7 +825,7 @@ service cloud.firestore {
     }
 
     match /eventStats/{eventId} {
-      allow read: if signedIn() && canReadEvent(eventId);
+      allow read: if signedIn() && (isAdmin() || canReadEvent(eventId));
       // The hosting team holds the full roster and writes exact recounts.
       // A registrant (someone with a registration doc for this event) may
       // only nudge the counts after changing their own registration: going
@@ -863,6 +916,14 @@ service cloud.firestore {
             && request.resource.data.comments[
               request.resource.data.comments.size() - 1
             ].authorId == request.auth.uid
+          )
+          || (
+            isAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['comments'])
+            && request.resource.data.comments.size()
+              < resource.data.comments.size()
+            && resource.data.comments.hasAll(request.resource.data.comments)
           )
         );
       allow delete: if signedIn()

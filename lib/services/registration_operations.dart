@@ -1,12 +1,19 @@
 part of 'carps_domain_operations.dart';
 
-mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, NotificationOperations, EventManagementOperations {
-
+mixin RegistrationOperations
+    on
+        CarpsServiceBase,
+        EventQueryOperations,
+        NotificationOperations,
+        EventManagementOperations {
   /// Why the user cannot request right now, or null if they can.
   String? requestBlocker(String userId, CarpsEvent event) {
+    if (event.isRemoved) return 'This event was removed by an admin.';
     if (event.isHostingTeam(userId)) return 'You are on the hosting team.';
     if (event.isCancelled) return 'This event was cancelled.';
-    if (!now.isBefore(event.start)) return 'Requests close when the event starts.';
+    if (!now.isBefore(event.start)) {
+      return 'Requests close when the event starts.';
+    }
     if (event.isPrivate && guestInvitation(event.id, userId) == null) {
       return 'This private event is invitation only.';
     }
@@ -27,7 +34,11 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
   }
 
   /// Public AND private requests both start Pending.
-  Registration requestToJoin(String userId, String eventId, {String note = ''}) {
+  Registration requestToJoin(
+    String userId,
+    String eventId, {
+    String note = '',
+  }) {
     final event = requireEvent(eventId);
     final blocker = requestBlocker(userId, event);
     if (blocker != null) throw RuleViolation(blocker);
@@ -42,10 +53,13 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
     );
     repo.saveRegistration(reg);
     for (final hostId in [event.hostId, ...event.coHostIds]) {
-      _notify(hostId, NotificationKind.joinRequest,
-          '${requireUser(userId).displayName} requested to join',
-          '${event.title} · review in Guest roster',
-          eventId: eventId);
+      _notify(
+        hostId,
+        NotificationKind.joinRequest,
+        '${requireUser(userId).displayName} requested to join',
+        '${event.title} · review in Guest roster',
+        eventId: eventId,
+      );
     }
     return reg;
   }
@@ -53,24 +67,37 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
   /// Manual decision by the builder or an accepted co-host. Admins cannot
   /// approve guests unless they are on the event's hosting team.
   void decide(String actorId, String registrationId, {required bool approve}) {
-    final reg = repo.registrations.firstWhere((r) => r.id == registrationId,
-        orElse: () => throw const RuleViolation('Request not found.'));
+    final reg = repo.registrations.firstWhere(
+      (r) => r.id == registrationId,
+      orElse: () => throw const RuleViolation('Request not found.'),
+    );
     final event = requireEvent(reg.eventId);
     _requireHostingTeam(actorId, event);
     if (reg.status != RegistrationStatus.pending) {
       throw const RuleViolation('This request was already decided.');
     }
-    if (event.isCancelled) throw const RuleViolation('This event was cancelled.');
+    if (event.isRemoved) {
+      throw const RuleViolation('This event was removed by an admin.');
+    }
+    if (event.isCancelled) {
+      throw const RuleViolation('This event was cancelled.');
+    }
     if (approve && !canApprove(event)) {
       throw const RuleViolation(
-          'Approvals close when the event starts. You can still decline.');
+        'Approvals close when the event starts. You can still decline.',
+      );
     }
     if (!approve) {
       repo.saveRegistration(
-          reg.copyWith(status: RegistrationStatus.declined, decidedAt: now));
-      _notify(reg.userId, NotificationKind.declined,
-          'Request not approved', '${event.title}. No pass was issued.',
-          eventId: event.id);
+        reg.copyWith(status: RegistrationStatus.declined, decidedAt: now),
+      );
+      _notify(
+        reg.userId,
+        NotificationKind.declined,
+        'Request not approved',
+        '${event.title}. No pass was issued.',
+        eventId: event.id,
+      );
       return;
     }
     final pass = GuestPass(
@@ -89,14 +116,18 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
       ),
       pass,
     );
-    _notify(reg.userId, NotificationKind.approved, 'You\'re in! Pass ready',
-        '${event.title}. Open My RSVPs to show your QR pass at the venue.',
-        eventId: event.id);
+    _notify(
+      reg.userId,
+      NotificationKind.approved,
+      'You\'re in! Pass ready',
+      '${event.title}. Open My RSVPs to show your QR pass at the venue.',
+      eventId: event.id,
+    );
   }
 
   /// Approvals (and new passes) are only possible before the event starts.
   bool canApprove(CarpsEvent event) =>
-      !event.isCancelled && now.isBefore(event.start);
+      !event.isCancelled && !event.isRemoved && now.isBefore(event.start);
 
   String _newToken(String eventId, String userId) {
     // Unique per guest + event; includes a counter so re-approval after a
@@ -109,12 +140,16 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
 
   /// Guest withdraws before start. Any pass is revoked.
   void withdraw(String userId, String registrationId) {
-    final reg = repo.registrations.firstWhere((r) => r.id == registrationId,
-        orElse: () => throw const RuleViolation('Request not found.'));
+    final reg = repo.registrations.firstWhere(
+      (r) => r.id == registrationId,
+      orElse: () => throw const RuleViolation('Request not found.'),
+    );
     if (reg.userId != userId) throw const RuleViolation('Not your request.');
     final event = requireEvent(reg.eventId);
     if (!now.isBefore(event.start)) {
-      throw const RuleViolation('You can only withdraw before the event starts.');
+      throw const RuleViolation(
+        'You can only withdraw before the event starts.',
+      );
     }
     if (!reg.isActive) throw const RuleViolation('Nothing to withdraw.');
     if (reg.passId != null) {
@@ -122,13 +157,14 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
       if (pass != null) repo.savePass(pass.revoke());
     }
     repo.saveRegistration(
-        reg.copyWith(status: RegistrationStatus.withdrawn, decidedAt: now));
+      reg.copyWith(status: RegistrationStatus.withdrawn, decidedAt: now),
+    );
   }
 
   /// The scanner is open from publishing until the event ends (closed for
   /// cancelled events), so hosts can test passes and check guests in early.
   bool scannerOpen(CarpsEvent event) =>
-      !event.isCancelled && now.isBefore(event.end);
+      !event.isCancelled && !event.isRemoved && now.isBefore(event.end);
 
   /// Event-specific scan. Only a valid FIRST scan records attendance.
   ScanResult scan(String actorId, String eventId, String token) {
@@ -143,9 +179,11 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
     if (pass.eventId != eventId) {
       // Only name the other event if the scanning host may see it.
       final other = repo.event(pass.eventId);
-      return ScanResult(ScanOutcome.wrongEvent,
-          guest: guest,
-          event: other != null && canViewEvent(actorId, other) ? other : null);
+      return ScanResult(
+        ScanOutcome.wrongEvent,
+        guest: guest,
+        event: other != null && canViewEvent(actorId, other) ? other : null,
+      );
     }
     final reg = registrationFor(eventId, pass.userId);
     if (pass.revoked || reg?.status == RegistrationStatus.withdrawn) {
@@ -158,8 +196,11 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
     }
     final existing = attendanceFor(eventId, pass.userId);
     if (existing != null) {
-      return ScanResult(ScanOutcome.alreadyCheckedIn,
-          guest: guest, arrivedAt: existing.arrivedAt);
+      return ScanResult(
+        ScanOutcome.alreadyCheckedIn,
+        guest: guest,
+        arrivedAt: existing.arrivedAt,
+      );
     }
     final record = Attendance(
       eventId: eventId,
@@ -169,15 +210,23 @@ mixin RegistrationOperations on CarpsServiceBase, EventQueryOperations, Notifica
       passId: pass.id,
     );
     repo.saveAttendance(record);
-    _notify(pass.userId, NotificationKind.checkedIn, 'Checked in',
-        'Welcome to ${event.title}! After it ends you can share your experience.',
-        eventId: eventId);
-    return ScanResult(ScanOutcome.checkedIn,
-        guest: guest, arrivedAt: record.arrivedAt);
+    _notify(
+      pass.userId,
+      NotificationKind.checkedIn,
+      'Checked in',
+      'Welcome to ${event.title}! After it ends you can share your experience.',
+      eventId: eventId,
+    );
+    return ScanResult(
+      ScanOutcome.checkedIn,
+      guest: guest,
+      arrivedAt: record.arrivedAt,
+    );
   }
 
   /// Why [userId] cannot record their own presence right now, or null.
   String? selfCheckInBlocker(String userId, CarpsEvent event) {
+    if (event.isRemoved) return 'This event was removed by an admin.';
     if (!event.isHostingTeam(userId)) {
       return 'Only the hosting team can record their own presence.';
     }

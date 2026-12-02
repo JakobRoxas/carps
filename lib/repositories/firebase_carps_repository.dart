@@ -194,6 +194,15 @@ class FirebaseCarpsRepository extends CarpsRepository {
         ),
       ]);
       _ensureCurrent(generation);
+      if (_users[userId]?.isAdmin ?? false) {
+        await _load(
+          generation,
+          'base:events:admin',
+          'events',
+          _firestore.collection('events'),
+        );
+      }
+      _ensureCurrent(generation);
       await _syncScopedListeners(generation, userId);
       _ensureCurrent(generation);
 
@@ -226,6 +235,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
 
   Future<void> _syncScopedListeners(int generation, String userId) async {
     if (!_isCurrent(generation) || _activeUserId != userId) return;
+    final isAdmin = _users[userId]?.isAdmin ?? false;
 
     final linkedEventIds = <String>{
       for (final source in _querySources.values)
@@ -258,7 +268,9 @@ class FirebaseCarpsRepository extends CarpsRepository {
       final eventId = event.id;
       final isTeam = event.isHostingTeam(userId);
       final attended = _hasAttendance(eventId, userId);
-      final canReadSocial = !event.isPrivate || isTeam || attended;
+      final canReadSocial =
+          isAdmin ||
+          (!event.isRemoved && (!event.isPrivate || isTeam || attended));
 
       if (isTeam) {
         teamEvents.add(eventId);
@@ -392,7 +404,9 @@ class FirebaseCarpsRepository extends CarpsRepository {
             final message = error is FirebaseException
                 ? error.message ?? error.code
                 : error.toString();
-            _recordPersistenceError(message);
+            _recordPersistenceError(
+              'Firestore sync failed (scoped listeners): $message',
+            );
           }
         });
   }
@@ -509,7 +523,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
         final message = error is FirebaseException
             ? error.message ?? error.code
             : error.toString();
-        _recordPersistenceError(message);
+        _recordPersistenceError('Firestore sync failed ($sourceKey): $message');
         unawaited(_stopListener(sourceKey));
       }
       return;
@@ -522,7 +536,13 @@ class FirebaseCarpsRepository extends CarpsRepository {
       unawaited(_stopListener(sourceKey));
       return;
     }
-    firstSnapshot.completeError(error, stackTrace);
+    final message = error is FirebaseException
+        ? error.message ?? error.code
+        : error.toString();
+    firstSnapshot.completeError(
+      StateError('Firestore sync failed ($sourceKey): $message'),
+      stackTrace,
+    );
     unawaited(_stopListener(sourceKey));
   }
 
@@ -918,7 +938,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
         'userId': value.id,
       });
       await batch.commit();
-    });
+    }, operation: 'profile ${value.id}');
   }
 
   @override
@@ -956,7 +976,37 @@ class FirebaseCarpsRepository extends CarpsRepository {
         SetOptions(merge: true),
       );
       await batch.commit();
-    });
+    }, operation: 'invitation ${value.id}');
+  }
+
+  @override
+  void saveCoHostAcceptance(Invitation invitation, CarpsEvent event) {
+    _invitations[invitation.id] = invitation;
+    _events[event.id] = event;
+    notifyListeners();
+    _enqueue(() async {
+      final batch = _firestore.batch();
+      batch.set(
+        _firestore.collection('invitations').doc(invitation.id),
+        _codec.encodeInvitation(invitation),
+      );
+      batch.set(
+        _firestore
+            .collection('eventAccess')
+            .doc(_eventAccessId(event.id, invitation.inviteeId)),
+        {
+          'eventId': event.id,
+          'userId': invitation.inviteeId,
+          'invitationId': invitation.id,
+        },
+        SetOptions(merge: true),
+      );
+      batch.set(
+        _firestore.collection('events').doc(event.id),
+        _codec.encodeEvent(event),
+      );
+      await batch.commit();
+    }, operation: 'co-host acceptance ${invitation.id}');
   }
 
   @override
@@ -968,29 +1018,33 @@ class FirebaseCarpsRepository extends CarpsRepository {
     _registrations[value.id] = value;
     final publishStats = _statsUpdateFor(previous, value);
     notifyListeners();
-    _enqueue(onSuccess: publishStats, () async {
-      final batch = _firestore.batch();
-      batch.set(
-        _firestore.collection('registrations').doc(value.id),
-        _codec.encodeRegistration(value),
-      );
-      batch.set(
-        _firestore.collection('registrationNotes').doc(value.id),
-        _registrationNoteData(value),
-      );
-      batch.set(
-        _firestore
-            .collection('eventAccess')
-            .doc(_eventAccessId(value.eventId, value.userId)),
-        {
-          'eventId': value.eventId,
-          'userId': value.userId,
-          'registrationId': value.id,
-        },
-        SetOptions(merge: true),
-      );
-      await batch.commit();
-    });
+    _enqueue(
+      () async {
+        final batch = _firestore.batch();
+        batch.set(
+          _firestore.collection('registrations').doc(value.id),
+          _codec.encodeRegistration(value),
+        );
+        batch.set(
+          _firestore.collection('registrationNotes').doc(value.id),
+          _registrationNoteData(value),
+        );
+        batch.set(
+          _firestore
+              .collection('eventAccess')
+              .doc(_eventAccessId(value.eventId, value.userId)),
+          {
+            'eventId': value.eventId,
+            'userId': value.userId,
+            'registrationId': value.id,
+          },
+          SetOptions(merge: true),
+        );
+        await batch.commit();
+      },
+      operation: 'registration ${value.id}',
+      onSuccess: publishStats,
+    );
   }
 
   @override
@@ -1000,33 +1054,37 @@ class FirebaseCarpsRepository extends CarpsRepository {
     _passes[pass.id] = pass;
     final publishStats = _statsUpdateFor(previous, registration);
     notifyListeners();
-    _enqueue(onSuccess: publishStats, () async {
-      final batch = _firestore.batch();
-      batch.set(
-        _firestore.collection('passes').doc(pass.id),
-        _codec.encodePass(pass),
-      );
-      batch.set(
-        _firestore.collection('registrations').doc(registration.id),
-        _codec.encodeRegistration(registration),
-      );
-      batch.set(
-        _firestore.collection('registrationNotes').doc(registration.id),
-        _registrationNoteData(registration),
-      );
-      batch.set(
-        _firestore
-            .collection('eventAccess')
-            .doc(_eventAccessId(registration.eventId, registration.userId)),
-        {
-          'eventId': registration.eventId,
-          'userId': registration.userId,
-          'registrationId': registration.id,
-        },
-        SetOptions(merge: true),
-      );
-      await batch.commit();
-    });
+    _enqueue(
+      () async {
+        final batch = _firestore.batch();
+        batch.set(
+          _firestore.collection('passes').doc(pass.id),
+          _codec.encodePass(pass),
+        );
+        batch.set(
+          _firestore.collection('registrations').doc(registration.id),
+          _codec.encodeRegistration(registration),
+        );
+        batch.set(
+          _firestore.collection('registrationNotes').doc(registration.id),
+          _registrationNoteData(registration),
+        );
+        batch.set(
+          _firestore
+              .collection('eventAccess')
+              .doc(_eventAccessId(registration.eventId, registration.userId)),
+          {
+            'eventId': registration.eventId,
+            'userId': registration.userId,
+            'registrationId': registration.id,
+          },
+          SetOptions(merge: true),
+        );
+        await batch.commit();
+      },
+      operation: 'registration ${registration.id}',
+      onSuccess: publishStats,
+    );
   }
 
   @override
@@ -1081,7 +1139,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
         );
       }
       await batch.commit();
-    });
+    }, operation: 'attendance correction ${supportCase.id}');
   }
 
   @override
@@ -1101,7 +1159,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
     notifyListeners();
     _enqueue(() async {
       await _firestore.collection('posts').doc(id).delete();
-    });
+    }, operation: 'post deletion $id');
   }
 
   @override
@@ -1135,24 +1193,31 @@ class FirebaseCarpsRepository extends CarpsRepository {
   void _write(String collection, String id, Map<String, Object?> data) {
     _enqueue(() async {
       await _firestore.collection(collection).doc(id).set(data);
-    });
+    }, operation: '$collection/$id');
   }
 
   /// Queues [write] after earlier writes. A success never clears an earlier
   /// failure: the error stays until the person dismisses it
   /// ([clearPersistenceError]), a [load] succeeds, or [clear] runs.
   /// [onSuccess] runs only once [write] reached the server.
-  void _enqueue(Future<void> Function() write, {void Function()? onSuccess}) {
+  void _enqueue(
+    Future<void> Function() write, {
+    required String operation,
+    void Function()? onSuccess,
+  }) {
     final userId = _activeUserId;
     _writeTail = _writeTail.then((_) async {
       try {
         await write();
       } on FirebaseException catch (error) {
-        _recordWriteFailure(userId, error.message ?? error.code);
+        _recordWriteFailure(
+          userId,
+          '$operation: ${error.message ?? error.code}',
+        );
         return;
       } catch (error) {
         // Keep the queue alive whatever went wrong.
-        _recordWriteFailure(userId, error.toString());
+        _recordWriteFailure(userId, '$operation: $error');
         return;
       }
       onSuccess?.call();
@@ -1167,7 +1232,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
       return;
     }
     _unflushedWriteFailure = message;
-    _recordPersistenceError(message);
+    _recordPersistenceError('Firestore write failed: $message');
   }
 
   /// Waits for queued writes to reach the server.

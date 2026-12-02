@@ -79,6 +79,13 @@ class MockCarpsRepository extends CarpsRepository {
   }
 
   @override
+  void saveCoHostAcceptance(Invitation invitation, CarpsEvent event) {
+    _invitations[invitation.id] = invitation;
+    _events[event.id] = event;
+    notifyListeners();
+  }
+
+  @override
   List<Registration> get registrations =>
       List.unmodifiable(_registrations.values);
   @override

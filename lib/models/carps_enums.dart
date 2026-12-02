@@ -4,7 +4,7 @@ enum EventVisibility { public, private }
 
 enum PrimaryRole { attendee, builder }
 
-enum EventStatus { published, cancelled }
+enum EventStatus { published, cancelled, removed }
 
 /// A join request for one guest at one event. This is THE registration record
 /// both the guest and the hosting team look at.

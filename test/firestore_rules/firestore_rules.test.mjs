@@ -371,6 +371,83 @@ test('admins can remove reported posts authored by other members', async () => {
   await assertSucceeds(deleteDoc(doc(adminDb, 'posts/post1')));
 });
 
+test('admins can hide events and remove comments without changing other post data', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(
+      doc(adminDb, 'profiles/admin1'),
+      profile('admin1', { isAdmin: true }),
+    );
+    await setDoc(
+      doc(adminDb, 'events/public1'),
+      event('public1', 'host1', 'public'),
+    );
+    await setDoc(doc(adminDb, 'posts/post1'), {
+      id: 'post1',
+      eventId: 'public1',
+      authorId: 'member1',
+      body: 'A reportable post',
+      taggedIds: [],
+      likedByIds: [],
+      comments: [
+        { id: 'comment1', authorId: 'member1', body: 'A reply', createdAt: new Date() },
+      ],
+    });
+  });
+
+  const adminDb = environment.authenticatedContext('admin1').firestore();
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'posts/post1'), { comments: [] }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(adminDb, 'events/public1'), { status: 'removed' }),
+  );
+
+  const memberDb = environment.authenticatedContext('member1').firestore();
+  await assertFails(
+    updateDoc(doc(memberDb, 'events/public1'), { status: 'removed' }),
+  );
+});
+
+test('admins can create verified attendance corrections only for approved guests', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(
+      doc(adminDb, 'profiles/admin1'),
+      profile('admin1', { isAdmin: true }),
+    );
+    await setDoc(doc(adminDb, 'registrations/reg_public1_guest1'), {
+      id: 'reg_public1_guest1',
+      eventId: 'public1',
+      userId: 'guest1',
+      status: 'approved',
+      requestedAt: new Date(),
+      decidedAt: new Date(),
+      passId: 'pass1',
+    });
+  });
+
+  const adminDb = environment.authenticatedContext('admin1').firestore();
+  await assertSucceeds(
+    setDoc(doc(adminDb, 'attendance/public1_guest1'), {
+      eventId: 'public1',
+      userId: 'guest1',
+      arrivedAt: new Date(),
+      scannedById: 'host1',
+      passId: 'pass1',
+    }),
+  );
+  await assertFails(
+    setDoc(doc(adminDb, 'attendance/public1_other'), {
+      eventId: 'public1',
+      userId: 'other',
+      arrivedAt: new Date(),
+      scannedById: 'host1',
+      passId: 'unknown',
+    }),
+  );
+});
+
 test('public event rosters are limited to the registrant and the hosting team', async () => {
   const registration = (userId, status = 'approved') => ({
     id: `reg_public1_${userId}`,
@@ -770,6 +847,43 @@ test('an accepted co-host can add themselves to the hosting team', async () => {
   await assertSucceeds(
     updateDoc(doc(coHostDb, 'events/upcoming1'), { coHostIds: ['cohost1'] }),
   );
+});
+
+test('co-host acceptance can atomically accept the invite and join the event', async () => {
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const adminDb = context.firestore();
+    await setDoc(doc(adminDb, 'events/upcoming1'), timedEvent('upcoming1', 'host1', 2, 4));
+    await setDoc(doc(adminDb, 'invitations/inv1'), {
+      id: 'inv1',
+      eventId: 'upcoming1',
+      inviteeId: 'cohost1',
+      invitedById: 'host1',
+      kind: 'coHost',
+      status: 'sent',
+      createdAt: new Date(),
+    });
+    await setDoc(doc(adminDb, 'eventAccess/upcoming1_cohost1'), {
+      eventId: 'upcoming1',
+      userId: 'cohost1',
+      invitationId: 'inv1',
+    });
+  });
+  const coHostDb = environment.authenticatedContext('cohost1').firestore();
+  const batch = writeBatch(coHostDb);
+  batch.update(doc(coHostDb, 'invitations/inv1'), { status: 'accepted' });
+  batch.set(
+    doc(coHostDb, 'eventAccess/upcoming1_cohost1'),
+    {
+      eventId: 'upcoming1',
+      userId: 'cohost1',
+      invitationId: 'inv1',
+    },
+    { merge: true },
+  );
+  batch.update(doc(coHostDb, 'events/upcoming1'), {
+    coHostIds: ['cohost1'],
+  });
+  await assertSucceeds(batch.commit());
 });
 
 test('requests cannot be approved once the event has started', async () => {

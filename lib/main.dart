@@ -162,7 +162,8 @@ class _CarpsAppState extends State<CarpsApp> {
               : ThemeMode.light,
           routerConfig: _router,
           builder: (context, child) {
-            final error = AppScope.watch(context).persistenceError;
+            final app = AppScope.watch(context);
+            final error = app.persistenceError;
             return Stack(
               children: [
                 child ?? const SizedBox.shrink(),
@@ -199,10 +200,24 @@ class _CarpsAppState extends State<CarpsApp> {
                       color: const Color(0xFF8F1D1D),
                       borderRadius: BorderRadius.circular(8),
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Text(
-                          'Server sync issue: $error',
-                          style: const TextStyle(color: Colors.white),
+                        padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Server sync issue: $error',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Dismiss sync message',
+                              onPressed: app.dismissPersistenceError,
+                              icon: const Icon(
+                                Icons.close,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),

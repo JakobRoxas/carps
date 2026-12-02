@@ -93,6 +93,7 @@ class AppController extends ChangeNotifier {
   bool get signedIn => me != null;
 
   String? get persistenceError => repo.persistenceError;
+  void dismissPersistenceError() => repo.clearPersistenceError();
   bool _isRefreshing = false;
   bool get isRefreshing => _isRefreshing;
 

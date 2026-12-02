@@ -35,6 +35,7 @@ abstract class CarpsRepository extends ChangeNotifier {
   // Invitations (co-host and private guest invitations are distinct kinds)
   List<Invitation> get invitations;
   void saveInvitation(Invitation invitation);
+  void saveCoHostAcceptance(Invitation invitation, CarpsEvent event);
 
   // Registrations: one record per guest per event, shared by guest and host.
   List<Registration> get registrations;

@@ -75,7 +75,9 @@ Firestore queries, or call feature services/repositories directly.
 - `ProfileController`: profile updates, hosting setup, follows, profile stats,
   and history.
 - `NotificationController`: inbox queries and read state.
-- `SupportController`: reports and admin support-case workflows.
+- `SupportController`: reports and admin support-case workflows. The admin
+  moderation view can hide events while retaining participation records, and
+  remove posts or comments.
 
 Controllers are the UI-facing API. They translate screen actions into calls to
 focused feature services and expose application models/results to Views.
@@ -119,6 +121,11 @@ implements it using Cloud Firestore and maintains the app's local read cache.
 
 Firestore Security Rules remain the authorization boundary. Client-side
 validation improves the user experience but does not replace server-side rules.
+Co-host acceptance writes the accepted invitation, event-access link, and team
+membership atomically so a partial sync cannot strand an accepted invite.
+Assigned admins can read event and social content for moderation. Removing an
+event changes its status to `removed`, hides its listing and social content
+from members, and preserves related records; post deletion is permanent.
 
 ## 3. Dependency setup
 

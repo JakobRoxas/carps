@@ -503,6 +503,22 @@ void main() {
     expect(find.text('No attended events yet'), findsNothing);
   });
 
+  testWidgets('assigned admins can open the moderation dashboard', (
+    tester,
+  ) async {
+    await boot(tester);
+    app.signIn(DemoIds.sam);
+    await settle(tester);
+    go(tester, '/admin');
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Admin moderation'), findsOneWidget);
+    expect(find.text('Remove event'), findsWidgets);
+    expect(find.text('Delete post'), findsWidgets);
+    expect(find.text('Delete comment'), findsWidgets);
+  });
+
   testWidgets('outsider cannot see the private tagged post anywhere', (
     tester,
   ) async {

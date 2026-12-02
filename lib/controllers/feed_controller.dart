@@ -39,35 +39,44 @@ class FeedController {
     required String body,
     String? photoAsset,
     List<String> taggedIds = const [],
-  }) =>
-      _service.publishPost(
-        authorId: authorId,
-        eventId: eventId,
-        body: body,
-        photoAsset: photoAsset,
-        taggedIds: taggedIds,
-      );
+  }) => _service.publishPost(
+    authorId: authorId,
+    eventId: eventId,
+    body: body,
+    photoAsset: photoAsset,
+    taggedIds: taggedIds,
+  );
   void deletePost(String actorId, String postId) =>
       _service.deletePost(actorId, postId);
+  void deleteComment(String adminId, String postId, String commentId) =>
+      _service.deleteComment(adminId, postId, commentId);
   void removeTag(String actorId, String postId) =>
       _service.removeTag(actorId, postId);
   void toggleLike(String viewerId, String postId) =>
       _service.toggleLike(viewerId, postId);
-  void addComment(String viewerId, String postId, String body,
-          {String? parentId}) =>
-      _service.addComment(viewerId, postId, body, parentId: parentId);
+  void addComment(
+    String viewerId,
+    String postId,
+    String body, {
+    String? parentId,
+  }) => _service.addComment(viewerId, postId, body, parentId: parentId);
 
   bool canReview(String userId, CarpsEvent event) =>
       _service.canReview(userId, event);
   List<EventReview> visibleReviews(String? viewerId, String eventId) =>
       _service.visibleReviews(viewerId, eventId);
   EventReview submitReview(
-          String userId, String eventId, int rating, String text) =>
-      _service.submitReview(userId, eventId, rating, text);
+    String userId,
+    String eventId,
+    int rating,
+    String text,
+  ) => _service.submitReview(userId, eventId, rating, text);
   ({double? average, int count}) ratingSummary(
-          String? viewerId, String eventId) =>
-      _service.ratingSummary(viewerId, eventId);
+    String? viewerId,
+    String eventId,
+  ) => _service.ratingSummary(viewerId, eventId);
   ({double? average, int count}) builderRating(
-          String? viewerId, String builderId) =>
-      _service.builderRating(viewerId, builderId);
+    String? viewerId,
+    String builderId,
+  ) => _service.builderRating(viewerId, builderId);
 }

@@ -78,7 +78,7 @@ mixin EventQueryOperations on CarpsServiceBase {
       return null;
     }
     final event = repo.event(eventId);
-    if (event == null || event.isCancelled) return null;
+    if (event == null || event.isCancelled || event.isRemoved) return null;
     for (final p in repo.passes) {
       if (p.id == reg.passId && !p.revoked) return p;
     }
@@ -91,6 +91,9 @@ mixin EventQueryOperations on CarpsServiceBase {
 
   /// Whether [viewerId] (null = signed out) may see this listing at all.
   bool canViewEvent(String? viewerId, CarpsEvent event) {
+    if (viewerId != null && (repo.user(viewerId)?.isAdmin ?? false)) {
+      return true;
+    }
     if (!event.isPrivate) return true;
     if (viewerId == null) return false;
     if (event.isHostingTeam(viewerId)) return true;
@@ -104,6 +107,10 @@ mixin EventQueryOperations on CarpsServiceBase {
   /// hosting team and VERIFIED attendees. Invitations, tags and follows never
   /// widen access.
   bool canViewPrivateSocial(String? viewerId, CarpsEvent event) {
+    if (viewerId != null && (repo.user(viewerId)?.isAdmin ?? false)) {
+      return true;
+    }
+    if (event.isRemoved) return false;
     if (!event.isPrivate) return true;
     if (viewerId == null) return false;
     return event.isHostingTeam(viewerId) || hasAttended(event.id, viewerId);
@@ -112,12 +119,18 @@ mixin EventQueryOperations on CarpsServiceBase {
   bool canViewPost(String? viewerId, ExperiencePost post) {
     final event = repo.event(post.eventId);
     if (event == null) return false;
+    if (viewerId != null && (repo.user(viewerId)?.isAdmin ?? false)) {
+      return true;
+    }
     return canViewPrivateSocial(viewerId, event);
   }
 
   List<CarpsEvent> discoverableEvents(String? viewerId) {
     return repo.events
-        .where((e) => !e.isPrivate && !e.isCancelled && !e.isEnded(now))
+        .where(
+          (e) =>
+              !e.isPrivate && !e.isCancelled && !e.isRemoved && !e.isEnded(now),
+        )
         .toList()
       ..sort((a, b) => a.start.compareTo(b.start));
   }
@@ -153,7 +166,7 @@ mixin EventQueryOperations on CarpsServiceBase {
 
   /// Events the user hosts or co-hosts, including private ones (Hosting filter).
   List<CarpsEvent> hostingEvents(String userId) =>
-      repo.events.where((e) => e.isHostingTeam(userId)).toList()
+      repo.events.where((e) => e.isHostingTeam(userId) && !e.isRemoved).toList()
         ..sort((a, b) => b.start.compareTo(a.start));
 
   /// Social proof: only with ≥3 OTHER matching active RSVPs; never names.

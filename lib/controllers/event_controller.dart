@@ -31,16 +31,15 @@ class EventController {
     DateTime? from,
     DateTime? to,
     String builderQuery = '',
-  }) =>
-      _events.search(
-        viewerId: viewerId,
-        query: query,
-        topics: topics,
-        areas: areas,
-        from: from,
-        to: to,
-        builderQuery: builderQuery,
-      );
+  }) => _events.search(
+    viewerId: viewerId,
+    query: query,
+    topics: topics,
+    areas: areas,
+    from: from,
+    to: to,
+    builderQuery: builderQuery,
+  );
 
   bool canViewEvent(String? viewerId, CarpsEvent event) =>
       _events.canViewEvent(viewerId, event);
@@ -71,13 +70,16 @@ class EventController {
   String? postBlocker(String userId, CarpsEvent event) =>
       _social.postBlocker(userId, event);
   ({double? average, int count}) ratingSummary(
-          String? viewerId, String eventId) =>
-      _social.ratingSummary(viewerId, eventId);
+    String? viewerId,
+    String eventId,
+  ) => _social.ratingSummary(viewerId, eventId);
   EventReview submitReview(
-          String userId, String eventId, int rating, String text) =>
-      _social.submitReview(userId, eventId, rating, text);
-  void decide(String actorId, String registrationId,
-          {required bool approve}) =>
+    String userId,
+    String eventId,
+    int rating,
+    String text,
+  ) => _social.submitReview(userId, eventId, rating, text);
+  void decide(String actorId, String registrationId, {required bool approve}) =>
       _registrations.decide(actorId, registrationId, approve: approve);
   bool canApprove(CarpsEvent event) => _registrations.canApprove(event);
   String? selfCheckInBlocker(String userId, CarpsEvent event) =>
@@ -88,9 +90,11 @@ class EventController {
       _registrations.hasAttended(eventId, userId);
   String? requestBlocker(String userId, CarpsEvent event) =>
       _registrations.requestBlocker(userId, event);
-  Registration requestToJoin(String userId, String eventId,
-          {String note = ''}) =>
-      _registrations.requestToJoin(userId, eventId, note: note);
+  Registration requestToJoin(
+    String userId,
+    String eventId, {
+    String note = '',
+  }) => _registrations.requestToJoin(userId, eventId, note: note);
   void withdraw(String userId, String registrationId) =>
       _registrations.withdraw(userId, registrationId);
 
@@ -100,14 +104,13 @@ class EventController {
     required DateTime start,
     required DateTime end,
     bool isNew = true,
-  }) =>
-      _events.validateEventDraft(
-        title: title,
-        venue: venue,
-        start: start,
-        end: end,
-        isNew: isNew,
-      );
+  }) => _events.validateEventDraft(
+    title: title,
+    venue: venue,
+    start: start,
+    end: end,
+    isNew: isNew,
+  );
 
   CarpsEvent createEvent({
     required String actorId,
@@ -124,23 +127,22 @@ class EventController {
     bool featuredOnProfile = false,
     Iterable<String> coHostInviteeIds = const [],
     Iterable<String> guestInviteeIds = const [],
-  }) =>
-      _events.createEvent(
-        actorId: actorId,
-        title: title,
-        description: description,
-        topic: topic,
-        venue: venue,
-        area: area,
-        start: start,
-        end: end,
-        visibility: visibility,
-        coverAsset: coverAsset,
-        capacity: capacity,
-        featuredOnProfile: featuredOnProfile,
-        coHostInviteeIds: coHostInviteeIds,
-        guestInviteeIds: guestInviteeIds,
-      );
+  }) => _events.createEvent(
+    actorId: actorId,
+    title: title,
+    description: description,
+    topic: topic,
+    venue: venue,
+    area: area,
+    start: start,
+    end: end,
+    visibility: visibility,
+    coverAsset: coverAsset,
+    capacity: capacity,
+    featuredOnProfile: featuredOnProfile,
+    coHostInviteeIds: coHostInviteeIds,
+    guestInviteeIds: guestInviteeIds,
+  );
 
   CarpsEvent updateEvent({
     required String actorId,
@@ -158,24 +160,23 @@ class EventController {
     required bool featuredOnProfile,
     Iterable<String> coHostInviteeIds = const [],
     Iterable<String> guestInviteeIds = const [],
-  }) =>
-      _events.updateEvent(
-        actorId: actorId,
-        eventId: eventId,
-        title: title,
-        description: description,
-        topic: topic,
-        venue: venue,
-        area: area,
-        start: start,
-        end: end,
-        visibility: visibility,
-        coverAsset: coverAsset,
-        capacity: capacity,
-        featuredOnProfile: featuredOnProfile,
-        coHostInviteeIds: coHostInviteeIds,
-        guestInviteeIds: guestInviteeIds,
-      );
+  }) => _events.updateEvent(
+    actorId: actorId,
+    eventId: eventId,
+    title: title,
+    description: description,
+    topic: topic,
+    venue: venue,
+    area: area,
+    start: start,
+    end: end,
+    visibility: visibility,
+    coverAsset: coverAsset,
+    capacity: capacity,
+    featuredOnProfile: featuredOnProfile,
+    coHostInviteeIds: coHostInviteeIds,
+    guestInviteeIds: guestInviteeIds,
+  );
 
   /// Why the listing can no longer be edited (cancelled or ended), or null.
   String? editBlocker(CarpsEvent event) => _events.editBlocker(event);
@@ -186,14 +187,21 @@ class EventController {
       _events.setFeatured(actorId, eventId, featured);
   void cancelEvent(String actorId, String eventId) =>
       _events.cancelEvent(actorId, eventId);
-  void postNotice(String actorId, String eventId, String text,
-          {bool isVenueChange = false}) =>
-      _events.postNotice(actorId, eventId, text,
-          isVenueChange: isVenueChange);
-  int sendReminder(String actorId, String eventId, String text,
-          {bool alsoEmail = false}) =>
-      _events.sendReminder(actorId, eventId, text,
-          alsoEmail: alsoEmail);
+  void removeEvent(String adminId, String eventId) =>
+      _events.removeEvent(adminId, eventId);
+  void postNotice(
+    String actorId,
+    String eventId,
+    String text, {
+    bool isVenueChange = false,
+  }) =>
+      _events.postNotice(actorId, eventId, text, isVenueChange: isVenueChange);
+  int sendReminder(
+    String actorId,
+    String eventId,
+    String text, {
+    bool alsoEmail = false,
+  }) => _events.sendReminder(actorId, eventId, text, alsoEmail: alsoEmail);
   void inviteCoHost(String actorId, String eventId, String inviteeId) =>
       _events.inviteCoHost(actorId, eventId, inviteeId);
   void respondToCoHost(String userId, String invitationId, bool accept) =>

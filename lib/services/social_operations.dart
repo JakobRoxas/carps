@@ -1,18 +1,28 @@
 part of 'carps_domain_operations.dart';
 
-mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOperations, NotificationOperations {
-
+mixin SocialOperations
+    on
+        CarpsServiceBase,
+        EventQueryOperations,
+        RegistrationOperations,
+        NotificationOperations {
   List<ExperiencePost> authoredPosts(String? viewerId, String profileId) =>
-      _sorted(repo.posts.where(
-          (p) => p.authorId == profileId && canViewPost(viewerId, p)));
+      _sorted(
+        repo.posts.where(
+          (p) => p.authorId == profileId && canViewPost(viewerId, p),
+        ),
+      );
 
   List<ExperiencePost> taggedPosts(String? viewerId, String profileId) =>
-      _sorted(repo.posts.where((p) =>
-          p.taggedIds.contains(profileId) && canViewPost(viewerId, p)));
+      _sorted(
+        repo.posts.where(
+          (p) => p.taggedIds.contains(profileId) && canViewPost(viewerId, p),
+        ),
+      );
 
-  List<ExperiencePost> eventPosts(String? viewerId, String eventId) =>
-      _sorted(repo.posts
-          .where((p) => p.eventId == eventId && canViewPost(viewerId, p)));
+  List<ExperiencePost> eventPosts(String? viewerId, String eventId) => _sorted(
+    repo.posts.where((p) => p.eventId == eventId && canViewPost(viewerId, p)),
+  );
 
   /// Feed: experience posts only (never upcoming listings), from builders the
   /// viewer follows, people they share sessions with, and public posts.
@@ -24,12 +34,16 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
 
   bool canPostAbout(String userId, CarpsEvent event) =>
       !event.isCancelled &&
+      !event.isRemoved &&
       event.isEnded(now) &&
       hasAttended(event.id, userId);
 
   /// Why [userId] cannot post about [event], for UI messages.
   String? postBlocker(String userId, CarpsEvent event) {
-    if (event.isCancelled) return 'Cancelled sessions never qualify for posting.';
+    if (event.isRemoved) return 'This event was removed by an admin.';
+    if (event.isCancelled) {
+      return 'Cancelled sessions never qualify for posting.';
+    }
     if (!hasAttended(event.id, userId)) {
       return event.isHostingTeam(userId)
           ? 'Hosting alone does not count. Use "Mark me present" during the event to record your presence.'
@@ -62,15 +76,19 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
     List<String> taggedIds = const [],
   }) {
     if (eventId == null) {
-      throw const RuleViolation('Choose the attended event this post is about.');
+      throw const RuleViolation(
+        'Choose the attended event this post is about.',
+      );
     }
     final event = requireEvent(eventId);
     final blocker = postBlocker(authorId, event);
     if (blocker != null) throw RuleViolation(blocker);
     if (body.trim().isEmpty) {
-      throw RuleViolation(photoAsset == null
-          ? 'Write about your experience.'
-          : 'Add a caption to your photo.');
+      throw RuleViolation(
+        photoAsset == null
+            ? 'Write about your experience.'
+            : 'Add a caption to your photo.',
+      );
     }
     if (body.trim().length > 280) {
       throw const RuleViolation('Keep it under 280 characters.');
@@ -79,7 +97,8 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
     final bad = taggedIds.where((id) => !allowed.contains(id));
     if (bad.isNotEmpty) {
       throw const RuleViolation(
-          'You can only tag the builder and checked-in attendees of this session.');
+        'You can only tag the builder and checked-in attendees of this session.',
+      );
     }
     final post = ExperiencePost(
       id: repo.nextId('post'),
@@ -92,10 +111,14 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
     );
     repo.savePost(post);
     for (final id in post.taggedIds) {
-      _notify(id, NotificationKind.tagged,
-          '${requireUser(authorId).displayName} tagged you',
-          'In a post about ${event.title}',
-          eventId: eventId, postId: post.id);
+      _notify(
+        id,
+        NotificationKind.tagged,
+        '${requireUser(authorId).displayName} tagged you',
+        'In a post about ${event.title}',
+        eventId: eventId,
+        postId: post.id,
+      );
     }
     return post;
   }
@@ -106,28 +129,52 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
       : 'Everyone on CARPS. Appears on the event, your Posts and tagged profiles.';
 
   void deletePost(String actorId, String postId) {
-    final post = repo.post(postId) ??
-        (throw const RuleViolation('Post not found.'));
-    if (post.authorId != actorId) {
+    final post =
+        repo.post(postId) ?? (throw const RuleViolation('Post not found.'));
+    if (post.authorId != actorId && !(repo.user(actorId)?.isAdmin ?? false)) {
       throw const RuleViolation('Only the author can delete this post.');
     }
     repo.deletePost(postId);
   }
 
+  void deleteComment(String adminId, String postId, String commentId) {
+    if (!(repo.user(adminId)?.isAdmin ?? false)) {
+      throw const RuleViolation('Admin permission required.');
+    }
+    final post =
+        repo.post(postId) ?? (throw const RuleViolation('Post not found.'));
+    if (!post.comments.any((comment) => comment.id == commentId)) {
+      throw const RuleViolation('Comment not found.');
+    }
+    repo.savePost(
+      post.copyWith(
+        comments: post.comments
+            .where(
+              (comment) =>
+                  comment.id != commentId && comment.parentId != commentId,
+            )
+            .toList(),
+      ),
+    );
+  }
+
   /// A tagged person removes their own tag; the post itself stays.
   void removeTag(String actorId, String postId) {
-    final post = repo.post(postId) ??
-        (throw const RuleViolation('Post not found.'));
+    final post =
+        repo.post(postId) ?? (throw const RuleViolation('Post not found.'));
     if (!post.taggedIds.contains(actorId)) {
       throw const RuleViolation('You are not tagged in this post.');
     }
-    repo.savePost(post.copyWith(
-        taggedIds: post.taggedIds.where((id) => id != actorId).toList()));
+    repo.savePost(
+      post.copyWith(
+        taggedIds: post.taggedIds.where((id) => id != actorId).toList(),
+      ),
+    );
   }
 
   void toggleLike(String viewerId, String postId) {
-    final post = repo.post(postId) ??
-        (throw const RuleViolation('Post not found.'));
+    final post =
+        repo.post(postId) ?? (throw const RuleViolation('Post not found.'));
     if (!canViewPost(viewerId, post)) {
       throw const RuleViolation('You do not have access to this post.');
     }
@@ -136,28 +183,43 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
     repo.savePost(post.copyWith(likedByIds: likes));
   }
 
-  void addComment(String viewerId, String postId, String body,
-      {String? parentId}) {
-    final post = repo.post(postId) ??
-        (throw const RuleViolation('Post not found.'));
+  void addComment(
+    String viewerId,
+    String postId,
+    String body, {
+    String? parentId,
+  }) {
+    final post =
+        repo.post(postId) ?? (throw const RuleViolation('Post not found.'));
     if (!canViewPost(viewerId, post)) {
       throw const RuleViolation('You do not have access to this post.');
     }
-    if (body.trim().isEmpty) throw const RuleViolation('Write a comment first.');
-    repo.savePost(post.copyWith(comments: [
-      ...post.comments,
-      PostComment(
-        id: repo.nextId('cmt'),
-        authorId: viewerId,
-        body: body.trim(),
-        createdAt: now,
-        parentId: parentId,
+    if (body.trim().isEmpty) {
+      throw const RuleViolation('Write a comment first.');
+    }
+    repo.savePost(
+      post.copyWith(
+        comments: [
+          ...post.comments,
+          PostComment(
+            id: repo.nextId('cmt'),
+            authorId: viewerId,
+            body: body.trim(),
+            createdAt: now,
+            parentId: parentId,
+          ),
+        ],
       ),
-    ]));
+    );
     if (post.authorId != viewerId) {
-      _notify(post.authorId, NotificationKind.comment,
-          '${requireUser(viewerId).displayName} commented', body.trim(),
-          postId: postId, eventId: post.eventId);
+      _notify(
+        post.authorId,
+        NotificationKind.comment,
+        '${requireUser(viewerId).displayName} commented',
+        body.trim(),
+        postId: postId,
+        eventId: post.eventId,
+      );
     }
   }
 
@@ -167,8 +229,7 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
 
   bool canReview(String userId, CarpsEvent event) =>
       canPostAbout(userId, event) &&
-      !repo.reviews
-          .any((r) => r.eventId == event.id && r.authorId == userId);
+      !repo.reviews.any((r) => r.eventId == event.id && r.authorId == userId);
 
   List<EventReview> visibleReviews(String? viewerId, String eventId) {
     final event = repo.event(eventId);
@@ -178,7 +239,11 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
   }
 
   EventReview submitReview(
-      String userId, String eventId, int rating, String text) {
+    String userId,
+    String eventId,
+    int rating,
+    String text,
+  ) {
     final event = requireEvent(eventId);
     if (rating < 1 || rating > 5) {
       throw const RuleViolation('Choose a rating from 1 to 5 stars.');
@@ -202,7 +267,10 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
     return review;
   }
 
-  ({double? average, int count}) ratingSummary(String? viewerId, String eventId) {
+  ({double? average, int count}) ratingSummary(
+    String? viewerId,
+    String eventId,
+  ) {
     final list = visibleReviews(viewerId, eventId);
     if (list.isEmpty) return (average: null, count: 0);
     final avg = list.fold<int>(0, (s, r) => s + r.rating) / list.length;
@@ -210,7 +278,10 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
   }
 
   /// Aggregate rating across a builder's public sessions, for profiles.
-  ({double? average, int count}) builderRating(String? viewerId, String builderId) {
+  ({double? average, int count}) builderRating(
+    String? viewerId,
+    String builderId,
+  ) {
     final list = repo.reviews.where((r) {
       final e = repo.event(r.eventId);
       return e != null &&
@@ -220,7 +291,7 @@ mixin SocialOperations on CarpsServiceBase, EventQueryOperations, RegistrationOp
     if (list.isEmpty) return (average: null, count: 0);
     return (
       average: list.fold<int>(0, (s, r) => s + r.rating) / list.length,
-      count: list.length
+      count: list.length,
     );
   }
 }

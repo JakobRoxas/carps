@@ -1,8 +1,11 @@
 part of 'carps_domain_operations.dart';
 
-mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, NotificationOperations {
-
+mixin EventManagementOperations
+    on CarpsServiceBase, EventQueryOperations, NotificationOperations {
   void _requireHostingTeam(String actorId, CarpsEvent event) {
+    if (event.isRemoved) {
+      throw const RuleViolation('This event was removed by an admin.');
+    }
     if (!event.isHostingTeam(actorId)) {
       throw const RuleViolation('Only the hosting team can do that.');
     }
@@ -15,10 +18,14 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     required DateTime end,
     bool isNew = true,
   }) {
-    if (title.trim().length < 4) return 'Give the event a title (4+ characters).';
+    if (title.trim().length < 4) {
+      return 'Give the event a title (4+ characters).';
+    }
     if (venue.trim().isEmpty) return 'Add a venue so guests know where to go.';
     if (!end.isAfter(start)) return 'End time must be after the start time.';
-    if (isNew && start.isBefore(now)) return 'Start time must be in the future.';
+    if (isNew && start.isBefore(now)) {
+      return 'Start time must be in the future.';
+    }
     return null;
   }
 
@@ -43,7 +50,11 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
       throw const RuleViolation('Enable hosting tools to publish events.');
     }
     final error = validateEventDraft(
-        title: title, venue: venue, start: start, end: end);
+      title: title,
+      venue: venue,
+      start: start,
+      end: end,
+    );
     if (error != null) throw RuleViolation(error);
     // Validate every invitation before anything is written (no partial save).
     final inviteProblem = invitationProblem(
@@ -69,8 +80,12 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
       featuredOnProfile: featuredOnProfile,
     );
     repo.saveEvent(event);
-    _sendInvitations(actorId, event,
-        coHostInviteeIds: coHostInviteeIds, guestInviteeIds: guestInviteeIds);
+    _sendInvitations(
+      actorId,
+      event,
+      coHostInviteeIds: coHostInviteeIds,
+      guestInviteeIds: guestInviteeIds,
+    );
     return repo.event(event.id) ?? event;
   }
 
@@ -83,18 +98,25 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     Iterable<String> coHostInviteeIds = const [],
     Iterable<String> guestInviteeIds = const [],
   }) {
+    if (event?.isRemoved ?? false) {
+      return 'Removed events can no longer be managed.';
+    }
     bool onTeam(String id) =>
         id == hostId || (event?.isHostingTeam(id) ?? false);
-    final newCoHosts = coHostInviteeIds.where((id) =>
-        !onTeam(id) &&
-        (event == null || coHostInvitation(event.id, id) == null));
+    final newCoHosts = coHostInviteeIds.where(
+      (id) =>
+          !onTeam(id) &&
+          (event == null || coHostInvitation(event.id, id) == null),
+    );
     if (newCoHosts.isNotEmpty && actorId != hostId) {
       return 'Only the builder can invite co-hosts.';
     }
     for (final id in newCoHosts) {
       final invitee = repo.user(id);
       if (invitee == null) return 'Account not found.';
-      if (!invitee.hostingEnabled) return 'Co-hosts need hosting tools enabled.';
+      if (!invitee.hostingEnabled) {
+        return 'Co-hosts need hosting tools enabled.';
+      }
     }
     for (final id in guestInviteeIds) {
       if (repo.user(id) == null) return 'Account not found.';
@@ -149,18 +171,26 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
       // Flipping visibility after start would expose (or hide) social content
       // that attendees shared under the original audience.
       throw const RuleViolation(
-          "Visibility can't change once the event has started.");
+        "Visibility can't change once the event has started.",
+      );
     }
     if (started && start != event.start) {
       throw const RuleViolation(
-          "The start time can't change once the event has started.");
+        "The start time can't change once the event has started.",
+      );
     }
     final error = validateEventDraft(
-        title: title, venue: venue, start: start, end: end, isNew: false);
+      title: title,
+      venue: venue,
+      start: start,
+      end: end,
+      isNew: false,
+    );
     if (error != null) throw RuleViolation(error);
     // Featuring is a builder-only choice; a co-host's form cannot change it.
-    final featured =
-        actorId == event.hostId ? featuredOnProfile : event.featuredOnProfile;
+    final featured = actorId == event.hostId
+        ? featuredOnProfile
+        : event.featuredOnProfile;
     // Validate every invitation before anything is written (no partial save).
     final inviteProblem = invitationProblem(
       actorId: actorId,
@@ -187,16 +217,25 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     repo.saveEvent(updated);
     if (venueChanged) {
       // A venue change is an event-management notice, never a social post.
-      postNotice(actorId, eventId, 'Venue changed to ${venue.trim()}.',
-          isVenueChange: true);
+      postNotice(
+        actorId,
+        eventId,
+        'Venue changed to ${venue.trim()}.',
+        isVenueChange: true,
+      );
     }
-    _sendInvitations(actorId, repo.event(eventId)!,
-        coHostInviteeIds: coHostInviteeIds, guestInviteeIds: guestInviteeIds);
+    _sendInvitations(
+      actorId,
+      repo.event(eventId)!,
+      coHostInviteeIds: coHostInviteeIds,
+      guestInviteeIds: guestInviteeIds,
+    );
     return repo.event(eventId)!;
   }
 
   /// Why the listing can no longer be edited, or null.
   String? editBlocker(CarpsEvent event) {
+    if (event.isRemoved) return 'This event was removed by an admin.';
     if (event.isCancelled) return "Cancelled events can't be edited.";
     if (event.isEnded(now)) {
       return "This event has ended. Past listings can't be edited.";
@@ -210,6 +249,9 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
 
   void setFeatured(String actorId, String eventId, bool featured) {
     final event = requireEvent(eventId);
+    if (event.isRemoved) {
+      throw const RuleViolation('This event was removed by an admin.');
+    }
     if (event.hostId != actorId) {
       throw const RuleViolation('Only the builder can feature this listing.');
     }
@@ -219,24 +261,47 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
   void cancelEvent(String actorId, String eventId) {
     final event = requireEvent(eventId);
     _requireHostingTeam(actorId, event);
+    if (event.isRemoved) {
+      throw const RuleViolation('This event was removed by an admin.');
+    }
     if (event.isEnded(now)) {
       throw const RuleViolation('This event has already ended.');
     }
     repo.saveEvent(event.copyWith(status: EventStatus.cancelled));
     for (final r in registrationsForEvent(eventId).where((r) => r.isActive)) {
-      _notify(r.userId, NotificationKind.cancelled,
-          '${event.title} was cancelled',
-          'The listing stays available so your link still works.',
-          eventId: eventId);
+      _notify(
+        r.userId,
+        NotificationKind.cancelled,
+        '${event.title} was cancelled',
+        'The listing stays available so your link still works.',
+        eventId: eventId,
+      );
     }
   }
 
+  void removeEvent(String adminId, String eventId) {
+    if (!(repo.user(adminId)?.isAdmin ?? false)) {
+      throw const RuleViolation('Admin permission required.');
+    }
+    final event = requireEvent(eventId);
+    if (event.isRemoved) {
+      throw const RuleViolation('This event was already removed.');
+    }
+    repo.saveEvent(event.copyWith(status: EventStatus.removed));
+  }
+
   /// Event notice / venue change. Updates the listing; creates NO post.
-  void postNotice(String actorId, String eventId, String text,
-      {bool isVenueChange = false}) {
+  void postNotice(
+    String actorId,
+    String eventId,
+    String text, {
+    bool isVenueChange = false,
+  }) {
     final event = requireEvent(eventId);
     _requireHostingTeam(actorId, event);
-    if (text.trim().isEmpty) throw const RuleViolation('Write the notice first.');
+    if (text.trim().isEmpty) {
+      throw const RuleViolation('Write the notice first.');
+    }
     final notice = EventNotice(
       id: repo.nextId('notice'),
       text: text.trim(),
@@ -245,25 +310,40 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     );
     repo.saveEvent(event.copyWith(notices: [notice, ...event.notices]));
     for (final r in registrationsForEvent(eventId).where((r) => r.isActive)) {
-      _notify(r.userId, NotificationKind.notice, 'Update: ${event.title}',
-          text.trim(),
-          eventId: eventId);
+      _notify(
+        r.userId,
+        NotificationKind.notice,
+        'Update: ${event.title}',
+        text.trim(),
+        eventId: eventId,
+      );
     }
   }
 
   /// Pre-event shoutout to APPROVED guests. Email is simulated only.
-  int sendReminder(String actorId, String eventId, String text,
-      {bool alsoEmail = false}) {
+  int sendReminder(
+    String actorId,
+    String eventId,
+    String text, {
+    bool alsoEmail = false,
+  }) {
     final event = requireEvent(eventId);
     _requireHostingTeam(actorId, event);
-    if (text.trim().isEmpty) throw const RuleViolation('Write the reminder first.');
+    if (text.trim().isEmpty) {
+      throw const RuleViolation('Write the reminder first.');
+    }
     final approved = registrationsForEvent(eventId)
         .where((r) => r.status == RegistrationStatus.approved)
         .toList();
     for (final r in approved) {
-      _notify(r.userId, NotificationKind.reminder, 'Reminder: ${event.title}',
-          text.trim(),
-          eventId: eventId, emailSimulated: alsoEmail);
+      _notify(
+        r.userId,
+        NotificationKind.reminder,
+        'Reminder: ${event.title}',
+        text.trim(),
+        eventId: eventId,
+        emailSimulated: alsoEmail,
+      );
     }
     return approved.length;
   }
@@ -271,6 +351,9 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
   /// Co-host invitation. Only builders can co-host; tools unlock on accept.
   void inviteCoHost(String actorId, String eventId, String inviteeId) {
     final event = requireEvent(eventId);
+    if (event.isRemoved) {
+      throw const RuleViolation('This event was removed by an admin.');
+    }
     if (event.hostId != actorId) {
       throw const RuleViolation('Only the builder can invite co-hosts.');
     }
@@ -282,37 +365,62 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
         coHostInvitation(eventId, inviteeId) != null) {
       throw const RuleViolation('Already invited as co-host.');
     }
-    repo.saveInvitation(Invitation(
-      id: repo.nextId('inv'),
+    repo.saveInvitation(
+      Invitation(
+        id: repo.nextId('inv'),
+        eventId: eventId,
+        inviteeId: inviteeId,
+        invitedById: actorId,
+        kind: InvitationKind.coHost,
+        createdAt: now,
+      ),
+    );
+    _notify(
+      inviteeId,
+      NotificationKind.coHostInvite,
+      '${requireUser(actorId).displayName} invited you to co-host',
+      '${event.title}. You get hosting tools only after you accept.',
       eventId: eventId,
-      inviteeId: inviteeId,
-      invitedById: actorId,
-      kind: InvitationKind.coHost,
-      createdAt: now,
-    ));
-    _notify(inviteeId, NotificationKind.coHostInvite,
-        '${requireUser(actorId).displayName} invited you to co-host',
-        '${event.title}. You get hosting tools only after you accept.',
-        eventId: eventId);
+    );
   }
 
   void respondToCoHost(String userId, String invitationId, bool accept) {
-    final inv = repo.invitations.firstWhere((i) => i.id == invitationId,
-        orElse: () => throw const RuleViolation('Invitation not found.'));
+    final inv = repo.invitations.firstWhere(
+      (i) => i.id == invitationId,
+      orElse: () => throw const RuleViolation('Invitation not found.'),
+    );
     if (inv.inviteeId != userId || inv.kind != InvitationKind.coHost) {
       throw const RuleViolation('This invitation is not yours.');
     }
+    final event = requireEvent(inv.eventId);
+    if (event.isRemoved) {
+      throw const RuleViolation('This event was removed by an admin.');
+    }
+    if (inv.status == InvitationStatus.accepted) {
+      if (!event.coHostIds.contains(userId)) {
+        repo.saveCoHostAcceptance(
+          inv,
+          event.copyWith(coHostIds: [...event.coHostIds, userId]),
+        );
+      }
+      return;
+    }
     if (inv.status != InvitationStatus.sent) return;
-    repo.saveInvitation(inv.copyWith(
-        status: accept ? InvitationStatus.accepted : InvitationStatus.declined));
+
     if (accept) {
-      final event = requireEvent(inv.eventId);
-      repo.saveEvent(
-          event.copyWith(coHostIds: [...event.coHostIds, userId]));
-      _notify(inv.invitedById, NotificationKind.coHostAccepted,
-          '${requireUser(userId).displayName} is now co-hosting',
-          event.title,
-          eventId: event.id);
+      repo.saveCoHostAcceptance(
+        inv.copyWith(status: InvitationStatus.accepted),
+        event.copyWith(coHostIds: [...event.coHostIds, userId]),
+      );
+      _notify(
+        inv.invitedById,
+        NotificationKind.coHostAccepted,
+        '${requireUser(userId).displayName} is now co-hosting',
+        event.title,
+        eventId: event.id,
+      );
+    } else {
+      repo.saveInvitation(inv.copyWith(status: InvitationStatus.declined));
     }
   }
 
@@ -327,21 +435,24 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     if (guestInvitation(eventId, inviteeId) != null) {
       throw const RuleViolation('Already invited.');
     }
-    repo.saveInvitation(Invitation(
-      id: repo.nextId('inv'),
-      eventId: eventId,
-      inviteeId: inviteeId,
-      invitedById: actorId,
-      kind: InvitationKind.guest,
-      createdAt: now,
-    ));
+    repo.saveInvitation(
+      Invitation(
+        id: repo.nextId('inv'),
+        eventId: eventId,
+        inviteeId: inviteeId,
+        invitedById: actorId,
+        kind: InvitationKind.guest,
+        createdAt: now,
+      ),
+    );
     _notify(
-        inviteeId,
-        NotificationKind.guestInvite,
-        '${requireUser(actorId).displayName} invited you to '
-            '${event.isPrivate ? 'a private event' : 'an event'}',
-        '${event.title}. You can request to join; the host still decides.',
-        eventId: eventId);
+      inviteeId,
+      NotificationKind.guestInvite,
+      '${requireUser(actorId).displayName} invited you to '
+          '${event.isPrivate ? 'a private event' : 'an event'}',
+      '${event.title}. You can request to join; the host still decides.',
+      eventId: eventId,
+    );
   }
 
   HostAnalytics analyticsFor(String actorId, String eventId) {
@@ -350,8 +461,9 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
     final regs = registrationsForEvent(eventId);
     // Withdrawal is only possible before start, so every still-approved
     // registration was a confirmed RSVP at start.
-    final confirmed =
-        regs.where((r) => r.status == RegistrationStatus.approved);
+    final confirmed = regs.where(
+      (r) => r.status == RegistrationStatus.approved,
+    );
     final confirmedIds = confirmed.map((r) => r.userId).toSet();
     // Participating hosts are not counted unless registered.
     final arrivals = attendanceForEvent(eventId)
@@ -370,8 +482,9 @@ mixin EventManagementOperations on CarpsServiceBase, EventQueryOperations, Notif
       commentCount: posts.fold(0, (s, p) => s + p.comments.length),
       reviewCount: reviews.length,
       ratingBreakdown: breakdown,
-      pendingCount:
-          regs.where((r) => r.status == RegistrationStatus.pending).length,
+      pendingCount: regs
+          .where((r) => r.status == RegistrationStatus.pending)
+          .length,
     );
   }
 }

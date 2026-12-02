@@ -77,6 +77,17 @@ class _EventDetailViewState extends State<EventDetailView> {
         ],
       );
     }
+    if (event.isRemoved) {
+      return const CarpsPage(
+        title: 'Event removed',
+        children: [
+          EmptyState(
+            title: 'This event was removed',
+            message: 'Its participation history is retained, but the listing is no longer available.',
+          ),
+        ],
+      );
+    }
 
     final host = svc.userById(event.hostId);
     final isTeam = me != null && event.isHostingTeam(me.id);

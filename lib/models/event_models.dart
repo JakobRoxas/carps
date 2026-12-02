@@ -60,6 +60,7 @@ class CarpsEvent {
 
   bool get isPrivate => visibility == EventVisibility.private;
   bool get isCancelled => status == EventStatus.cancelled;
+  bool get isRemoved => status == EventStatus.removed;
   bool isEnded(DateTime now) => !now.isBefore(end);
   bool isUpcoming(DateTime now) => now.isBefore(start);
   bool isLive(DateTime now) => !now.isBefore(start) && now.isBefore(end);
