@@ -164,6 +164,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     repo.removeListener(notifyListeners);
+    repo.clear();
     super.dispose();
   }
 }

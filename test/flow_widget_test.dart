@@ -197,6 +197,16 @@ void main() {
       Theme.of(tester.element(find.text('Settings & Help'))).brightness,
       Brightness.dark,
     );
+    final settingsCard = find
+        .ancestor(
+          of: find.text('Edit personal profile'),
+          matching: find.byType(Material),
+        )
+        .first;
+    expect(
+      tester.widget<Material>(settingsCard).color,
+      CarpsColors.dark.inverseRaised,
+    );
 
     final restored = AppController(
       MockCarpsRepository.seeded(now),

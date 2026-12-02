@@ -31,9 +31,12 @@ class FirebaseCarpsRepository extends CarpsRepository {
   final Set<String> _teamRegistrationEvents = {};
 
   Future<void> _writeTail = Future<void>.value();
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
-  _notificationSubscription;
-  Completer<void>? _notificationFirstSnapshot;
+  final Map<String, StreamSubscription<dynamic>> _subscriptions = {};
+  final Map<String, Completer<void>> _subscriptionReady = {};
+  final Map<String, _QuerySource> _querySources = {};
+  final Map<String, String> _registrationNotes = {};
+  Future<void> _scopeSyncTail = Future<void>.value();
+  bool _scopeSyncScheduled = false;
   String? _persistenceError;
 
   /// A rejected write the sign-out flow has not been told about yet. Cleared
@@ -104,265 +107,99 @@ class FirebaseCarpsRepository extends CarpsRepository {
     String userId,
     String email,
   ) async {
+    await _stopAllListeners();
+    _ensureCurrent(generation);
     _activeUserId = userId;
     _activeEmail = email;
     _clearCache(notify: false);
-    await _stopNotificationListener();
-    _ensureCurrent(generation);
-    final registrationNotes = <String, String>{};
-    final fetchedStats = <String, EventStats>{};
-    final teamRegistrationEvents = <String>{};
     var loadSucceeded = false;
 
     try {
-      final accessSnapshotFuture = _firestore
-          .collection('eventAccess')
-          .where('userId', isEqualTo: userId)
-          .get();
       await Future.wait([
         _load(
           generation,
+          'base:profiles',
+          'profiles',
           _firestore.collection('profiles'),
-          (data) =>
-              _codec.decodeUser(data, email: data['id'] == userId ? email : ''),
-          (value) => _users[value.id] = value,
         ),
         _load(
           generation,
+          'base:events:public',
+          'events',
           _firestore
               .collection('events')
               .where('visibility', isEqualTo: EventVisibility.public.name),
-          _codec.decodeEvent,
-          (value) => _events[value.id] = value,
         ),
         _load(
           generation,
+          'base:events:host:$userId',
+          'events',
           _firestore.collection('events').where('hostId', isEqualTo: userId),
-          _codec.decodeEvent,
-          (value) => _events[value.id] = value,
         ),
         _load(
           generation,
+          'base:events:cohost:$userId',
+          'events',
           _firestore
               .collection('events')
               .where('coHostIds', arrayContains: userId),
-          _codec.decodeEvent,
-          (value) => _events[value.id] = value,
         ),
         _load(
           generation,
+          'base:invitations:invitee:$userId',
+          'invitations',
           _firestore
               .collection('invitations')
               .where('inviteeId', isEqualTo: userId),
-          _codec.decodeInvitation,
-          (value) => _invitations[value.id] = value,
         ),
         _load(
           generation,
+          'base:invitations:inviter:$userId',
+          'invitations',
           _firestore
               .collection('invitations')
               .where('invitedById', isEqualTo: userId),
-          _codec.decodeInvitation,
-          (value) => _invitations[value.id] = value,
         ),
         _load(
           generation,
+          'base:registrations:user:$userId',
+          'registrations',
           _firestore
               .collection('registrations')
               .where('userId', isEqualTo: userId),
-          _codec.decodeRegistration,
-          (value) => _registrations[value.id] = value,
         ),
         _load(
           generation,
+          'base:attendance:user:$userId',
+          'attendance',
           _firestore
               .collection('attendance')
               .where('userId', isEqualTo: userId),
-          _codec.decodeAttendance,
-          (value) =>
-              _attendance[_attendanceId(value.eventId, value.userId)] = value,
         ),
         _load(
           generation,
+          'base:registrationNotes:user:$userId',
+          'registrationNotes',
           _firestore
               .collection('registrationNotes')
               .where('userId', isEqualTo: userId),
-          (data) => MapEntry(
-            data['registrationId'] as String,
-            data['note'] as String,
-          ),
-          (value) => registrationNotes[value.key] = value.value,
         ),
-        accessSnapshotFuture.then((_) {}),
-      ]);
-      final accessSnapshot = await accessSnapshotFuture;
-      _ensureCurrent(generation);
-      final linkedEventIds = <String>{
-        for (final document in accessSnapshot.docs)
-          if (document.data()['eventId'] case final String eventId) eventId,
-        ..._invitations.values.map((value) => value.eventId),
-        ..._registrations.values.map((value) => value.eventId),
-        ..._attendance.values.map((value) => value.eventId),
-      };
-      await _runConcurrent([
-        for (final eventId in linkedEventIds)
-          if (!_events.containsKey(eventId))
-            () async {
-              final snapshot = await _firestore
-                  .collection('events')
-                  .doc(eventId)
-                  .get();
-              if (!_isCurrent(generation)) return;
-              final data = snapshot.data();
-              if (snapshot.exists && data != null) {
-                final event = _codec.decodeEvent(data);
-                _events[event.id] = event;
-              }
-            },
-      ]);
-      _ensureCurrent(generation);
-
-      final eventIds = _events.values.toList(growable: false);
-      final eventLoads = <Future<void> Function()>[];
-      for (final event in eventIds) {
-        final isTeam = event.isHostingTeam(userId);
-        // Own attendance was loaded above, so this is known here.
-        final attended = _hasAttendance(event.id, userId);
-        final canReadSocial = !event.isPrivate || isTeam || attended;
-
-        if (isTeam) {
-          eventLoads.add(
-            () => _load(
-              generation,
-              _firestore
-                  .collection('invitations')
-                  .where('eventId', isEqualTo: event.id),
-              _codec.decodeInvitation,
-              (value) => _invitations[value.id] = value,
-            ),
-          );
-          // Full roster: hosting team only (registrants see their own,
-          // loaded above).
-          eventLoads.add(() async {
-            await _load(
-              generation,
-              _firestore
-                  .collection('registrations')
-                  .where('eventId', isEqualTo: event.id),
-              _codec.decodeRegistration,
-              (value) => _registrations[value.id] = value,
-            );
-            teamRegistrationEvents.add(event.id);
-          });
-          eventLoads.add(
-            () => _load(
-              generation,
-              _firestore
-                  .collection('registrationNotes')
-                  .where('eventId', isEqualTo: event.id),
-              (data) => MapEntry(
-                data['registrationId'] as String,
-                data['note'] as String,
-              ),
-              (value) => registrationNotes[value.key] = value.value,
-            ),
-          );
-          eventLoads.add(
-            () => _load(
-              generation,
-              _firestore
-                  .collection('passes')
-                  .where('eventId', isEqualTo: event.id),
-              _codec.decodePass,
-              (value) => _passes[value.id] = value,
-            ),
-          );
-        }
-        // Arrival roster: hosting team and fellow checked-in attendees
-        // (tagging). Everyone else only has their own record.
-        if (isTeam || attended) {
-          eventLoads.add(
-            () => _load(
-              generation,
-              _firestore
-                  .collection('attendance')
-                  .where('eventId', isEqualTo: event.id),
-              _codec.decodeAttendance,
-              (value) =>
-                  _attendance[_attendanceId(value.eventId, value.userId)] =
-                      value,
-            ),
-          );
-        }
-        if (canReadSocial) {
-          eventLoads.add(
-            () => _load(
-              generation,
-              _firestore
-                  .collection('posts')
-                  .where('eventId', isEqualTo: event.id),
-              _codec.decodePost,
-              (value) => _posts[value.id] = value,
-            ),
-          );
-          eventLoads.add(
-            () => _load(
-              generation,
-              _firestore
-                  .collection('reviews')
-                  .where('eventId', isEqualTo: event.id),
-              _codec.decodeReview,
-              (value) => _reviews[value.id] = value,
-            ),
-          );
-        }
-        eventLoads.add(
-          () => _fetchEventStats(generation, event.id, fetchedStats),
-        );
-      }
-      await _runConcurrent(eventLoads);
-      _ensureCurrent(generation);
-
-      final accountLoads = <Future<void>>[
         _load(
           generation,
-          _firestore.collection('passes').where('userId', isEqualTo: userId),
-          _codec.decodePass,
-          (value) => _passes[value.id] = value,
+          'base:eventAccess:user:$userId',
+          'eventAccess',
+          _firestore
+              .collection('eventAccess')
+              .where('userId', isEqualTo: userId),
         ),
-        _watchNotifications(generation, userId),
-        _load(
-          generation,
-          _firestore.collection('cases').where('reporterId', isEqualTo: userId),
-          _codec.decodeCase,
-          (value) => _cases[value.id] = value,
-        ),
-      ];
-      if (_users[userId]?.isAdmin ?? false) {
-        accountLoads.add(
-          _load(
-            generation,
-            _firestore
-                .collection('cases')
-                .where('assignedAdminId', isEqualTo: userId),
-            _codec.decodeCase,
-            (value) => _cases[value.id] = value,
-          ),
-        );
-      }
-      await Future.wait(accountLoads);
+      ]);
       _ensureCurrent(generation);
-      for (final registration in _registrations.values.toList()) {
-        final note = registrationNotes[registration.id];
-        if (note != null) {
-          _registrations[registration.id] = registration.copyWith(note: note);
-        }
-      }
-      _stats.addAll(fetchedStats);
-      _teamRegistrationEvents.addAll(teamRegistrationEvents);
-      for (final eventId in teamRegistrationEvents) {
+      await _syncScopedListeners(generation, userId);
+      _ensureCurrent(generation);
+
+      for (final eventId in _teamRegistrationEvents) {
         final recount = _recount(eventId);
-        final stored = fetchedStats[eventId];
+        final stored = _stats[eventId];
         if (stored == null ? recount.isEmpty : stored.sameCounts(recount)) {
           continue;
         }
@@ -372,105 +209,534 @@ class FirebaseCarpsRepository extends CarpsRepository {
       clearPersistenceError();
       notifyListeners();
       loadSucceeded = true;
-    } on FirebaseException catch (error) {
+    } catch (error) {
       if (_isCurrent(generation)) {
-        _recordPersistenceError(error.message ?? error.code);
+        final message = error is FirebaseException
+            ? error.message ?? error.code
+            : error.toString();
+        _recordPersistenceError(message);
       }
       rethrow;
     } finally {
       if (!loadSucceeded && _isCurrent(generation)) {
-        await _stopNotificationListener();
+        await _stopAllListeners();
       }
     }
   }
 
-  /// Reads `eventStats/{eventId}`. Never fails the load: the counts are a
-  /// convenience and the collection may be missing (for example before the
-  /// rules that allow it are deployed).
-  Future<void> _fetchEventStats(
-    int generation,
-    String eventId,
-    Map<String, EventStats> into,
-  ) async {
-    try {
-      final snapshot = await _firestore
-          .collection('eventStats')
-          .doc(eventId)
-          .get();
-      if (!_isCurrent(generation)) return;
-      final data = snapshot.data();
-      if (snapshot.exists && data != null) {
-        into[eventId] = _codec.decodeEventStats(data);
-      }
-    } catch (error) {
-      debugPrint('CARPS: could not read event stats for $eventId: $error');
-    }
-  }
+  Future<void> _syncScopedListeners(int generation, String userId) async {
+    if (!_isCurrent(generation) || _activeUserId != userId) return;
 
-  Future<void> _watchNotifications(int generation, String userId) {
-    if (!_isCurrent(generation)) return Future<void>.value();
-    final firstSnapshot = Completer<void>();
-    _notificationFirstSnapshot = firstSnapshot;
-    _notificationSubscription = _firestore
-        .collection('notifications')
-        .where('userId', isEqualTo: userId)
-        .snapshots()
-        .listen(
-          (snapshot) {
-            if (!_isCurrent(generation) || _activeUserId != userId) {
-              if (!firstSnapshot.isCompleted) {
-                firstSnapshot.completeError(
-                  StateError('Notification listener lost its signed-in user.'),
-                );
-              }
-              return;
-            }
-            try {
-              final notifications = snapshot.docs.map((document) {
-                final notification = _codec.decodeNotification(document.data());
-                return MapEntry(notification.id, notification);
-              }).toList();
-              _notifications
-                ..clear()
-                ..addEntries(notifications);
-            } catch (error, stackTrace) {
-              if (!firstSnapshot.isCompleted) {
-                firstSnapshot.completeError(error, stackTrace);
-              } else {
-                _recordPersistenceError(
-                  'Could not decode Firestore notifications: $error',
-                );
-              }
-              return;
-            }
-            notifyListeners();
-            if (!firstSnapshot.isCompleted) firstSnapshot.complete();
-          },
-          onError: (Object error) {
-            if (!firstSnapshot.isCompleted) {
-              firstSnapshot.completeError(error);
-            } else if (_isCurrent(generation) && _activeUserId == userId) {
-              final message = error is FirebaseException
-                  ? error.message ?? error.code
-                  : error.toString();
-              _recordPersistenceError(message);
-            }
-          },
+    final linkedEventIds = <String>{
+      for (final source in _querySources.values)
+        if (source.collection == 'eventAccess')
+          for (final data in source.documents.values)
+            if (data['eventId'] case final String eventId) eventId,
+      ..._invitations.values.map((value) => value.eventId),
+      ..._registrations.values.map((value) => value.eventId),
+      ..._attendance.values.map((value) => value.eventId),
+    };
+    final desiredEventDocuments = {
+      for (final eventId in linkedEventIds)
+        if (!_events.containsKey(eventId)) 'scope:event:$eventId',
+    };
+    await _stopListenersExcept('scope:event:', desiredEventDocuments);
+    await Future.wait([
+      for (final sourceKey in desiredEventDocuments)
+        _watchDocument(
+          generation,
+          sourceKey,
+          'events',
+          _firestore.collection('events').doc(sourceKey.substring(12)),
+        ),
+    ]);
+    if (!_isCurrent(generation) || _activeUserId != userId) return;
+
+    final desiredQueries = <String, Future<void> Function()>{};
+    final teamEvents = <String>{};
+    for (final event in _events.values) {
+      final eventId = event.id;
+      final isTeam = event.isHostingTeam(userId);
+      final attended = _hasAttendance(eventId, userId);
+      final canReadSocial = !event.isPrivate || isTeam || attended;
+
+      if (isTeam) {
+        teamEvents.add(eventId);
+        desiredQueries['scope:invitations:$eventId'] = () => _watchQuery(
+          generation,
+          'scope:invitations:$eventId',
+          'invitations',
+          _firestore
+              .collection('invitations')
+              .where('eventId', isEqualTo: eventId),
         );
+        desiredQueries['scope:registrations:$eventId'] = () => _watchQuery(
+          generation,
+          'scope:registrations:$eventId',
+          'registrations',
+          _firestore
+              .collection('registrations')
+              .where('eventId', isEqualTo: eventId),
+        );
+        desiredQueries['scope:registrationNotes:$eventId'] = () => _watchQuery(
+          generation,
+          'scope:registrationNotes:$eventId',
+          'registrationNotes',
+          _firestore
+              .collection('registrationNotes')
+              .where('eventId', isEqualTo: eventId),
+        );
+        desiredQueries['scope:passes:$eventId'] = () => _watchQuery(
+          generation,
+          'scope:passes:$eventId',
+          'passes',
+          _firestore.collection('passes').where('eventId', isEqualTo: eventId),
+        );
+      }
+
+      if (isTeam || attended) {
+        desiredQueries['scope:attendance:$eventId'] = () => _watchQuery(
+          generation,
+          'scope:attendance:$eventId',
+          'attendance',
+          _firestore
+              .collection('attendance')
+              .where('eventId', isEqualTo: eventId),
+        );
+      }
+      if (canReadSocial) {
+        desiredQueries['scope:posts:$eventId'] = () => _watchQuery(
+          generation,
+          'scope:posts:$eventId',
+          'posts',
+          _firestore.collection('posts').where('eventId', isEqualTo: eventId),
+        );
+        desiredQueries['scope:reviews:$eventId'] = () => _watchQuery(
+          generation,
+          'scope:reviews:$eventId',
+          'reviews',
+          _firestore.collection('reviews').where('eventId', isEqualTo: eventId),
+        );
+      }
+      desiredQueries['scope:eventStats:$eventId'] = () => _watchDocument(
+        generation,
+        'scope:eventStats:$eventId',
+        'eventStats',
+        _firestore.collection('eventStats').doc(eventId),
+        optional: true,
+      );
+    }
+
+    _teamRegistrationEvents
+      ..clear()
+      ..addAll(teamEvents);
+    await _stopListenersExcept(
+      'scope:',
+      desiredQueries.keys.toSet()..addAll(desiredEventDocuments),
+    );
+    await _runConcurrent(desiredQueries.values.toList());
+
+    final currentUser = _users[userId];
+    final caseQueries = <String, Future<void> Function()>{
+      'base:cases:reporter:$userId': () => _watchQuery(
+        generation,
+        'base:cases:reporter:$userId',
+        'cases',
+        _firestore.collection('cases').where('reporterId', isEqualTo: userId),
+      ),
+    };
+    if (currentUser?.isAdmin ?? false) {
+      caseQueries['base:cases:admin:$userId'] = () => _watchQuery(
+        generation,
+        'base:cases:admin:$userId',
+        'cases',
+        _firestore
+            .collection('cases')
+            .where('assignedAdminId', isEqualTo: userId),
+      );
+    } else {
+      await _stopListener('base:cases:admin:$userId');
+    }
+    await Future.wait([
+      _watchQuery(
+        generation,
+        'base:passes:user:$userId',
+        'passes',
+        _firestore.collection('passes').where('userId', isEqualTo: userId),
+      ),
+      _watchQuery(
+        generation,
+        'base:notifications:user:$userId',
+        'notifications',
+        _firestore
+            .collection('notifications')
+            .where('userId', isEqualTo: userId),
+      ),
+      for (final watch in caseQueries.values) watch(),
+    ]);
+  }
+
+  void _scheduleScopeSync(int generation, String userId) {
+    if (!_isCurrent(generation) || _scopeSyncScheduled) return;
+    _scopeSyncScheduled = true;
+    _scopeSyncTail = _scopeSyncTail
+        .then((_) async {
+          _scopeSyncScheduled = false;
+          if (_isCurrent(generation) && _activeUserId == userId) {
+            await _syncScopedListeners(generation, userId);
+          }
+        })
+        .catchError((Object error, StackTrace stackTrace) {
+          _scopeSyncScheduled = false;
+          if (_isCurrent(generation) && _activeUserId == userId) {
+            final message = error is FirebaseException
+                ? error.message ?? error.code
+                : error.toString();
+            _recordPersistenceError(message);
+          }
+        });
+  }
+
+  Future<void> _watchQuery(
+    int generation,
+    String sourceKey,
+    String collection,
+    Query<Map<String, dynamic>> query,
+  ) {
+    if (!_isCurrent(generation)) return Future<void>.value();
+    final ready = _subscriptionReady[sourceKey];
+    if (ready != null) return ready.future;
+
+    final firstSnapshot = Completer<void>();
+    _subscriptionReady[sourceKey] = firstSnapshot;
+    _subscriptions[sourceKey] = query.snapshots().listen(
+      (snapshot) {
+        if (!_isCurrent(generation)) return;
+        try {
+          _replaceQuerySource(generation, sourceKey, collection, {
+            for (final document in snapshot.docs) document.id: document.data(),
+          });
+          if (!firstSnapshot.isCompleted) firstSnapshot.complete();
+        } catch (error, stackTrace) {
+          _listenerFailed(
+            generation,
+            sourceKey,
+            firstSnapshot,
+            error,
+            stackTrace,
+          );
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        _listenerFailed(
+          generation,
+          sourceKey,
+          firstSnapshot,
+          error,
+          stackTrace,
+        );
+      },
+    );
     return firstSnapshot.future;
   }
 
-  Future<void> _stopNotificationListener() async {
-    final subscription = _notificationSubscription;
-    _notificationSubscription = null;
-    // A load waiting for the first snapshot must not hang once the listener
-    // is gone; it then notices it is stale and discards its results.
-    final firstSnapshot = _notificationFirstSnapshot;
-    _notificationFirstSnapshot = null;
-    if (firstSnapshot != null && !firstSnapshot.isCompleted) {
-      firstSnapshot.complete();
+  Future<void> _watchDocument(
+    int generation,
+    String sourceKey,
+    String collection,
+    DocumentReference<Map<String, dynamic>> document, {
+    bool optional = false,
+  }) {
+    if (!_isCurrent(generation)) return Future<void>.value();
+    final ready = _subscriptionReady[sourceKey];
+    if (ready != null) return ready.future;
+
+    final firstSnapshot = Completer<void>();
+    _subscriptionReady[sourceKey] = firstSnapshot;
+    _subscriptions[sourceKey] = document.snapshots().listen(
+      (snapshot) {
+        if (!_isCurrent(generation)) return;
+        try {
+          final data = snapshot.data();
+          _replaceQuerySource(
+            generation,
+            sourceKey,
+            collection,
+            data == null ? {} : {snapshot.id: data},
+          );
+          if (!firstSnapshot.isCompleted) firstSnapshot.complete();
+        } catch (error, stackTrace) {
+          _listenerFailed(
+            generation,
+            sourceKey,
+            firstSnapshot,
+            error,
+            stackTrace,
+            optional: optional,
+          );
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        _listenerFailed(
+          generation,
+          sourceKey,
+          firstSnapshot,
+          error,
+          stackTrace,
+          optional: optional,
+        );
+      },
+    );
+    return firstSnapshot.future;
+  }
+
+  void _listenerFailed(
+    int generation,
+    String sourceKey,
+    Completer<void> firstSnapshot,
+    Object error,
+    StackTrace stackTrace, {
+    bool optional = false,
+  }) {
+    if (!_isCurrent(generation)) return;
+    if (firstSnapshot.isCompleted) {
+      if (optional) {
+        debugPrint(
+          'CARPS: optional Firestore listener $sourceKey failed: $error',
+        );
+        unawaited(_stopListener(sourceKey));
+      } else {
+        final message = error is FirebaseException
+            ? error.message ?? error.code
+            : error.toString();
+        _recordPersistenceError(message);
+        unawaited(_stopListener(sourceKey));
+      }
+      return;
     }
+    if (optional) {
+      debugPrint(
+        'CARPS: optional Firestore listener $sourceKey failed: $error',
+      );
+      firstSnapshot.complete();
+      unawaited(_stopListener(sourceKey));
+      return;
+    }
+    firstSnapshot.completeError(error, stackTrace);
+    unawaited(_stopListener(sourceKey));
+  }
+
+  void _replaceQuerySource(
+    int generation,
+    String sourceKey,
+    String collection,
+    Map<String, Map<String, dynamic>> documents,
+  ) {
+    if (!_isCurrent(generation)) return;
+    _querySources[sourceKey] = _QuerySource(collection, documents);
+    _rebuildCollection(collection);
+    if (collection == 'registrationNotes') {
+      _rebuildCollection('registrations');
+    }
+    if (collection == 'registrations') {
+      for (final eventId in _teamRegistrationEvents) {
+        _stats[eventId] = _recount(eventId);
+      }
+    }
+    notifyListeners();
+    final changesScope =
+        collection == 'events' ||
+        (sourceKey.startsWith('base:') &&
+            const {
+              'eventAccess',
+              'invitations',
+              'registrations',
+              'attendance',
+              'profiles',
+            }.contains(collection));
+    if (changesScope) {
+      final userId = _activeUserId;
+      if (userId != null) _scheduleScopeSync(generation, userId);
+    }
+  }
+
+  void _rebuildCollection(String collection) {
+    final documents = <String, Map<String, dynamic>>{};
+    for (final source in _querySources.values) {
+      if (source.collection == collection) {
+        documents.addAll(source.documents);
+      }
+    }
+    switch (collection) {
+      case 'profiles':
+        _users.clear();
+        for (final data in documents.values) {
+          final user = _codec.decodeUser(
+            data,
+            email: data['id'] == _activeUserId ? _activeEmail : '',
+          );
+          _users[user.id] = user;
+        }
+        return;
+      case 'events':
+        _events
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final event = _codec.decodeEvent(data);
+              return MapEntry(event.id, event);
+            }),
+          );
+        return;
+      case 'invitations':
+        _invitations
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final invitation = _codec.decodeInvitation(data);
+              return MapEntry(invitation.id, invitation);
+            }),
+          );
+        return;
+      case 'registrations':
+        _registrations
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              var registration = _codec.decodeRegistration(data);
+              final note = _registrationNotes[registration.id];
+              if (note != null) {
+                registration = registration.copyWith(note: note);
+              }
+              return MapEntry(registration.id, registration);
+            }),
+          );
+        return;
+      case 'registrationNotes':
+        _registrationNotes.clear();
+        for (final data in documents.values) {
+          final id = data['registrationId'];
+          final note = data['note'];
+          if (id is String && note is String) _registrationNotes[id] = note;
+        }
+        break;
+      case 'passes':
+        _passes
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final pass = _codec.decodePass(data);
+              return MapEntry(pass.id, pass);
+            }),
+          );
+        return;
+      case 'attendance':
+        _attendance
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final record = _codec.decodeAttendance(data);
+              return MapEntry(
+                _attendanceId(record.eventId, record.userId),
+                record,
+              );
+            }),
+          );
+        return;
+      case 'posts':
+        _posts
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final post = _codec.decodePost(data);
+              return MapEntry(post.id, post);
+            }),
+          );
+        return;
+      case 'reviews':
+        _reviews
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final review = _codec.decodeReview(data);
+              return MapEntry(review.id, review);
+            }),
+          );
+        return;
+      case 'notifications':
+        _notifications
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final notification = _codec.decodeNotification(data);
+              return MapEntry(notification.id, notification);
+            }),
+          );
+        return;
+      case 'cases':
+        _cases
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final supportCase = _codec.decodeCase(data);
+              return MapEntry(supportCase.id, supportCase);
+            }),
+          );
+        return;
+      case 'eventStats':
+        _stats
+          ..clear()
+          ..addEntries(
+            documents.values.map((data) {
+              final stats = _codec.decodeEventStats(data);
+              return MapEntry(stats.eventId, stats);
+            }),
+          );
+        return;
+    }
+    if (collection == 'registrationNotes') {
+      for (final registration in _registrations.values.toList()) {
+        final note = _registrationNotes[registration.id];
+        if (note != null) {
+          _registrations[registration.id] = registration.copyWith(note: note);
+        }
+      }
+    }
+  }
+
+  Future<void> _stopListener(String sourceKey) async {
+    final subscription = _subscriptions.remove(sourceKey);
+    final ready = _subscriptionReady.remove(sourceKey);
+    if (ready != null && !ready.isCompleted) ready.complete();
     await subscription?.cancel();
+    final source = _querySources.remove(sourceKey);
+    if (source != null) {
+      _rebuildCollection(source.collection);
+      if (source.collection == 'registrationNotes') {
+        _rebuildCollection('registrations');
+      }
+      notifyListeners();
+    }
+  }
+
+  Future<void> _stopListenersExcept(String prefix, Set<String> keep) async {
+    final obsolete = _subscriptions.keys
+        .where((key) => key.startsWith(prefix) && !keep.contains(key))
+        .toList();
+    await Future.wait(obsolete.map(_stopListener));
+  }
+
+  Future<void> _stopAllListeners() async {
+    final subscriptions = _subscriptions.values.toList();
+    _subscriptions.clear();
+    for (final ready in _subscriptionReady.values) {
+      if (!ready.isCompleted) ready.complete();
+    }
+    _subscriptionReady.clear();
+    _querySources.clear();
+    await Future.wait(
+      subscriptions.map((subscription) => subscription.cancel()),
+    );
   }
 
   @override
@@ -493,19 +759,12 @@ class FirebaseCarpsRepository extends CarpsRepository {
     }
   }
 
-  Future<void> _load<T>(
+  Future<void> _load(
     int generation,
+    String sourceKey,
+    String collection,
     Query<Map<String, dynamic>> query,
-    T Function(Map<String, dynamic>) decode,
-    void Function(T) cache,
-  ) async {
-    final snapshot = await query.get();
-    // A sign-out or newer load happened meanwhile: drop these results.
-    if (!_isCurrent(generation)) return;
-    for (final document in snapshot.docs) {
-      cache(decode(document.data()));
-    }
-  }
+  ) => _watchQuery(generation, sourceKey, collection, query);
 
   @override
   void clear() {
@@ -513,7 +772,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
     _currentLoad = null;
     _activeUserId = null;
     _activeEmail = '';
-    unawaited(_stopNotificationListener());
+    unawaited(_stopAllListeners());
     _persistenceError = null;
     _unflushedWriteFailure = null;
     _clearCache(notify: true);
@@ -531,6 +790,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
     _notifications.clear();
     _cases.clear();
     _stats.clear();
+    _registrationNotes.clear();
     _teamRegistrationEvents.clear();
     if (notify) notifyListeners();
   }
@@ -557,10 +817,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
   /// holds the whole roster, otherwise a +1/-1 delta for their own
   /// registration. Returns the stats write to run once the registration
   /// write succeeded, or null when there is nothing to publish.
-  void Function()? _statsUpdateFor(
-    Registration? previous,
-    Registration value,
-  ) {
+  void Function()? _statsUpdateFor(Registration? previous, Registration value) {
     final userId = _activeUserId;
     if (userId == null) return null;
     final eventId = value.eventId;
@@ -945,6 +1202,13 @@ class FirebaseCarpsRepository extends CarpsRepository {
     notifyListeners();
   }
 
+  @override
+  void dispose() {
+    _loadGeneration++;
+    unawaited(_stopAllListeners());
+    super.dispose();
+  }
+
   static String _attendanceId(String eventId, String userId) =>
       '${eventId}_$userId';
 
@@ -963,4 +1227,11 @@ class FirebaseCarpsRepository extends CarpsRepository {
 /// superseded; never escapes [FirebaseCarpsRepository.load].
 class _StaleLoad implements Exception {
   const _StaleLoad();
+}
+
+class _QuerySource {
+  const _QuerySource(this.collection, this.documents);
+
+  final String collection;
+  final Map<String, Map<String, dynamic>> documents;
 }
