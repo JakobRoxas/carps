@@ -38,6 +38,8 @@ class FirebaseCarpsRepository extends CarpsRepository {
   final Map<String, String> _registrationNotes = {};
   Future<void> _scopeSyncTail = Future<void>.value();
   bool _scopeSyncScheduled = false;
+  bool _initialLoadInProgress = false;
+  bool _scopeSyncRequested = false;
   String? _persistenceError;
 
   /// A rejected write the sign-out flow has not been told about yet. Cleared
@@ -108,6 +110,9 @@ class FirebaseCarpsRepository extends CarpsRepository {
     String userId,
     String email,
   ) async {
+    _initialLoadInProgress = true;
+    _scopeSyncRequested = false;
+    _scopeSyncScheduled = false;
     await _stopAllListeners();
     _ensureCurrent(generation);
     _activeUserId = userId;
@@ -204,8 +209,12 @@ class FirebaseCarpsRepository extends CarpsRepository {
         );
       }
       _ensureCurrent(generation);
+      _scopeSyncRequested = false;
       await _syncScopedListeners(generation, userId);
       _ensureCurrent(generation);
+      _initialLoadInProgress = false;
+      final syncAgain = _scopeSyncRequested;
+      _scopeSyncRequested = false;
 
       for (final eventId in _teamRegistrationEvents) {
         final recount = _recount(eventId);
@@ -219,6 +228,7 @@ class FirebaseCarpsRepository extends CarpsRepository {
       clearPersistenceError();
       notifyListeners();
       loadSucceeded = true;
+      if (syncAgain) _scheduleScopeSync(generation, userId);
     } catch (error) {
       if (_isCurrent(generation)) {
         final message = error is FirebaseException
@@ -229,6 +239,8 @@ class FirebaseCarpsRepository extends CarpsRepository {
       rethrow;
     } finally {
       if (!loadSucceeded && _isCurrent(generation)) {
+        _initialLoadInProgress = false;
+        _scopeSyncRequested = false;
         await _stopAllListeners();
       }
     }
@@ -392,7 +404,13 @@ class FirebaseCarpsRepository extends CarpsRepository {
   }
 
   void _scheduleScopeSync(int generation, String userId) {
-    if (!_isCurrent(generation) || _scopeSyncScheduled) return;
+    if (!_isCurrent(generation)) return;
+    if (_initialLoadInProgress) {
+      // The load performs one authoritative scope sync after base data arrives.
+      _scopeSyncRequested = true;
+      return;
+    }
+    if (_scopeSyncScheduled) return;
     _scopeSyncScheduled = true;
     _scopeSyncTail = _scopeSyncTail
         .then((_) async {
@@ -793,6 +811,8 @@ class FirebaseCarpsRepository extends CarpsRepository {
   void clear() {
     _loadGeneration++;
     _currentLoad = null;
+    _initialLoadInProgress = false;
+    _scopeSyncRequested = false;
     _activeUserId = null;
     _activeEmail = '';
     unawaited(_stopAllListeners());
